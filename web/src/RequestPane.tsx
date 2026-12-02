@@ -250,7 +250,6 @@ function RequestPane({ item, draft, collection, collectionVariables = noVariable
     if (alias) variables.set('baseUrl', alias[1])
   }
   const referencedKeys = new Set([...path.matchAll(variablePattern)].map(match => match[1]))
-  if (path.trimStart().startsWith('/')) referencedKeys.add('baseUrl')
   const update = (patch: Partial<Definition>) => onEdit({ ...draft, ...patch })
   const canPrepare = !!profile && !!path.trim()
   const payload = {
@@ -350,19 +349,21 @@ function RequestPane({ item, draft, collection, collectionVariables = noVariable
         <button className="button secondary curl-button" disabled={!canPrepare || waiting || curlLoading} onClick={showCurl}>
           {curlLoading ? <Spinner /> : <Code2 size={16} />} View cURL</button>
       </div>
-      {referencedKeys.size > 0 && <div className="request-url-preview">
-        <span>URL variables</span>
-        <dl className="request-url-values" aria-label="URL variables">
-          {[...referencedKeys].map(key => {
-            const value = variables.get(key)
-            return <div key={key}>
-              <dt><code className={`url-variable ${value ? '' : 'missing'}`}>{`{{${key}}}`}</code></dt>
-              <dd>{value ? <code>{value}</code> :
-                value === '' ? 'Empty value' : profile ? `Not set for ${profile.name} or this collection` : 'Choose an environment'}</dd>
-            </div>
-          })}
-        </dl>
-      </div>}
+      <div className="request-url-preview">
+        {referencedKeys.size === 0 ? <p>Use any variable from your selected environment with <code>{'{{variableName}}'}</code>.</p> : <>
+          <span>URL variables</span>
+          <dl className="request-url-values" aria-label="URL variables">
+            {[...referencedKeys].map(key => {
+              const value = variables.get(key)
+              return <div key={key}>
+                <dt><code className={`url-variable ${value ? '' : 'missing'}`}>{`{{${key}}}`}</code></dt>
+                <dd>{value ? <code>{value}</code> :
+                  value === '' ? 'Empty value' : profile ? `Not set for ${profile.name} or this collection` : 'Choose an environment'}</dd>
+              </div>
+            })}
+          </dl>
+        </>}
+      </div>
     </div>
     <Notice>{error}</Notice>
     <div className="request-columns">

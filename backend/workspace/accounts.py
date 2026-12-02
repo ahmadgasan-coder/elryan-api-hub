@@ -39,8 +39,22 @@ def session(request):
     user = request.user
     return JsonResponse({
         "user": user_summary(user) if user.is_authenticated else None,
+        "theme": user.theme if user.is_authenticated else User.Theme.LIGHT,
         "production_enabled": bool(user.is_authenticated and user.role == User.Role.ADMIN and settings.PRODUCTION_ENABLED),
     })
+
+
+@api("PATCH")
+def preferences(request):
+    theme = data(request).get("theme")
+    if theme not in User.Theme.values:
+        raise InputError("Choose Light or Dark mode.")
+    updated = User.objects.filter(
+        pk=request.user.pk, is_active=True, session_version=request.user.session_version,
+    ).update(theme=theme)
+    if not updated:
+        raise InputError("Sign in to continue.", 401)
+    return JsonResponse({"theme": theme})
 
 
 @api("POST", access="public")

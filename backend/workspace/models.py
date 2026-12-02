@@ -9,7 +9,12 @@ class User(AbstractUser):
         ADMIN = "admin", "Admin"
         EDITOR = "editor", "Editor"
 
+    class Theme(models.TextChoices):
+        LIGHT = "light", "Light"
+        DARK = "dark", "Dark"
+
     role = models.CharField(max_length=10, choices=Role, default=Role.EDITOR)
+    theme = models.CharField(max_length=5, choices=Theme, default=Theme.LIGHT)
     session_version = models.UUIDField(default=uuid.uuid4, editable=False)
 
 

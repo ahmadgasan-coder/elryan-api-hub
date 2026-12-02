@@ -30,6 +30,14 @@ demo() { docker compose -p elryan-endpoints-demo -f compose.yaml -f compose.demo
 | Stop (keeps your data and account) | `demo stop` |
 | Check status | `demo ps` |
 
+After switching branches or updating the code, rebuild and apply migrations before starting the new app:
+
+```bash
+demo build app
+demo run --rm app python manage.py migrate --noinput
+demo up -d --wait app
+```
+
 Sign in at [localhost:8095](http://localhost:8095) with your existing Admin account. To try the mock API, create a personal environment with `baseUrl` = `http://mock-api:8050`, then select it on **Demo storefront → Catalog → List products**.
 
 **First run only:** Install Docker with Compose v2 and OpenSSL. Create `.env` if it doesn’t already exist:

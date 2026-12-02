@@ -23,6 +23,7 @@ HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-
 URL_SCHEME = re.compile(r"^https?://", re.IGNORECASE)
 DEMO_ORIGIN = "http://mock-api:8050"
 RFC1918 = [ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 MAX_RESPONSE = 1024 * 1024
 RUN_SLOTS = BoundedSemaphore(3)
 
@@ -61,7 +62,11 @@ def address_allowed(addr, networks, demo):
         return False
     if demo:
         return any(addr in network for network in RFC1918)
-    return any(addr in network for network in networks) if networks else addr.is_global
+    if networks:
+        return any(addr in network for network in networks)
+    if addr.version == 6 and (addr.is_site_local or addr in NAT64_WELL_KNOWN):
+        return False
+    return addr.is_global
 
 
 def resolve_origin(parsed, networks, demo):
@@ -73,7 +78,8 @@ def resolve_origin(parsed, networks, demo):
     except (OSError, ValueError) as exc:
         raise InputError("The service name could not be resolved.", 502) from exc
     if not ips or not all(address_allowed(addr, networks, demo) for addr in ips):
-        raise InputError("The service did not resolve to an approved network.", 403)
+        scope = "an approved network" if networks or demo else "public IP addresses"
+        raise InputError(f"The service did not resolve to {scope}.", 403)
     return min(ips, key=lambda addr: addr.version)
 
 
@@ -104,14 +110,12 @@ class EnvironmentDestination:
 def environment_destination(path, values):
     """Resolve the URL's authority before resolving any path or query variables."""
     base_path = ""
-    reference = "The request URL"
     use_absolute_url = bool(URL_SCHEME.match(path))
     if use_absolute_url:
         candidate = path
     else:
         placeholder = PLACEHOLDER.match(path)
         key = placeholder[1] if placeholder else "baseUrl"
-        reference = f"{{{{{key}}}}}"
         candidate = values.get(key)
         if key == "baseUrl" and candidate is None:
             candidate = next((value for name, value in values.items()
@@ -136,7 +140,10 @@ def environment_destination(path, values):
         port = parsed.port
         if port == 0:
             raise ValueError
-        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        hostname = parsed.hostname.encode("idna").decode("ascii").lower().removesuffix(".")
+        if not hostname or "%" in hostname:
+            raise ValueError
+        host = f"[{hostname}]" if ":" in hostname else hostname
         default_port = 443 if parsed.scheme == "https" else 80
         origin = f"{parsed.scheme}://{host}" + (f":{port}" if port and port != default_port else "")
     except ValueError as exc:
@@ -148,10 +155,15 @@ def environment_destination(path, values):
         path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
     else:
         base_path = parsed.path.rstrip("/")
-    for environment, approved_origin in approved_targets():
+    routes = approved_targets()
+    for environment, approved_origin in routes:
         if origin == approved_origin:
-            return EnvironmentDestination(environment, origin, parsed.hostname, values), path, base_path
-    raise InputError(f"{reference} resolves to {origin}, which is not approved for requests. Ask DevOps to approve this origin.", 403)
+            return EnvironmentDestination(environment, origin, hostname, values), path, base_path
+    if any(environment == "production" and urlsplit(configured).hostname == hostname for environment, configured in routes):
+        raise InputError("Use the configured Production URL for this host.", 403)
+    if parsed.scheme != "https":
+        raise InputError("Use HTTPS for public API requests.", 403)
+    return EnvironmentDestination("staging", origin, hostname, values), path, base_path
 
 
 @dataclass
@@ -180,8 +192,9 @@ class PreparedRun:
 
 def prepare(target, data, collection_variables, *, base_path=""):
     route = approved_targets().get((target.environment, target.origin))
-    if route is None:
+    if route is None and not isinstance(target, EnvironmentDestination):
         raise InputError("This service is no longer approved.", 403)
+    networks, demo = route or ((), False)
     values = {**collection_variables, **target.variables}
 
     def substitute(value, *, encode=False):
@@ -210,7 +223,7 @@ def prepare(target, data, collection_variables, *, base_path=""):
     if len(url) > 12000:
         raise InputError("The resolved URL is too long.")
 
-    credentials = service_credentials(target)
+    credentials = service_credentials(target) if route is not None else {}
     managed = {name.lower() for name in credentials}
     headers = []
     for row in data["headers"]:
@@ -245,7 +258,7 @@ def prepare(target, data, collection_variables, *, base_path=""):
         raise InputError("The resolved request is too large.")
     if content_type and "content-type" not in managed and not any(key.lower() == "content-type" for key, _ in headers):
         headers.append(("Content-Type", content_type))
-    return PreparedRun(target, data["method"], url, headers, body, credentials, *route)
+    return PreparedRun(target, data["method"], url, headers, body, credentials, networks, demo)
 
 
 def curl_command(prepared):

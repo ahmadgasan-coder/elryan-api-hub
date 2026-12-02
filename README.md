@@ -1,6 +1,6 @@
 # Elryan API Hub
 
-An internal Postman-style workspace. The team shares collections and requests, while each user creates or imports their own environments. Run a request or copy it as cURL. Editors can use Staging; only Admins can manage users or use Production when enabled.
+An internal Postman-style workspace. The team shares collections and requests, while each user creates or imports their own environments. Run a request against any public HTTPS host or copy it as cURL. Only Admins can manage users or use configured Production destinations when enabled.
 
 ## Tech stack
 
@@ -66,17 +66,17 @@ demo up -d --wait
      ./ user@server:~/elryan-endpoints/
    ```
 
-2. **Configure the server.** SSH in, open `~/elryan-endpoints/`, and generate a fresh `.env` using the command above. Set the following values, replacing the example hostnames with your internal app hostname and approved Staging API origin:
+2. **Configure the server.** SSH in, open `~/elryan-endpoints/`, and generate a fresh `.env` using the command above. Replace the example with your internal app hostname:
 
    ```dotenv
    DJANGO_DEVELOPMENT=0
    APP_HOSTS=endpoints.example.internal
    CSRF_TRUSTED_ORIGINS=https://endpoints.example.internal
-   ELRYAN_APPROVED_TARGETS='[{"environment":"staging","origin":"https://staging-api.example.internal"}]'
+   ELRYAN_APPROVED_TARGETS=[]
    ELRYAN_PRODUCTION_ENABLED=0
    ```
 
-   For private API addresses, add the service’s allowed CIDRs as `networks` in its entry. If an API needs credentials, point `ELRYAN_CREDENTIALS_FILE` to a read-only container mount readable by UID `10001`. The file is JSON shaped like `{"staging":{"https://staging-api.example.internal":{"Authorization":"Bearer <token>"}}}`.
+   Public HTTPS hosts need no entry. List all Production origins, including aliases, in `ELRYAN_APPROVED_TARGETS` with `"environment":"production"` so Admin-only access applies to them. For a private API, list its origin and the service’s allowed CIDRs as `networks`. Server-managed credentials are only sent to configured origins. To use them, point `ELRYAN_CREDENTIALS_FILE` to a read-only container mount readable by UID `10001`. The file is JSON shaped like `{"staging":{"https://staging-api.example.internal":{"Authorization":"Bearer <token>"}}}`.
 
 3. **Start the server using `compose.yaml`**, without the demo file:
 

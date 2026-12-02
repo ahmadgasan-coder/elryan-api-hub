@@ -227,12 +227,61 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.write(f"personal-environments/{profile}", fields, "patch", admin).status_code, 404)
         self.assertEqual(self.write(f"personal-environments/{profile}", {}, "delete", admin).status_code, 404)
         self.assertEqual(self.write("run/curl", {**payload, "personal_environment": profile}, client=admin).status_code, 404)
-        self.assertEqual(self.write(f"personal-environments/{profile}", {**fields, "variables": {"baseUrl": "https://unapproved.example.test"}}, "patch").status_code, 200)
-        denied = self.write("run", {**payload, "personal_environment": profile})
-        self.assertEqual(denied.status_code, 403)
-        self.assertIn("{{baseUrl}} resolves to https://unapproved.example.test", denied.json()["error"])
-        self.assertEqual(self.write("run/curl", {**payload, "personal_environment": profile}).status_code, 403)
         self.assertEqual(self.write(f"personal-environments/{profile}", {}, "delete").status_code, 200)
+
+    @override_settings(APPROVED_TARGETS=[])
+    def test_editor_can_run_public_https_without_a_configured_target(self):
+        self.sign_in(self.editor)
+        profile = PersonalEnvironment.objects.create(
+            owner=self.editor, name="Public API", variables={"apiHost": "https://public.example.test/v1"},
+        )
+        payload = {
+            "personal_environment": str(profile.pk),
+            "definition": {"path": "{{apiHost}}/catalog", "method": "POST"},
+        }
+        url = "https://public.example.test/v1/catalog"
+        with (
+            patch("workspace.runner.socket.getaddrinfo", return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443)),
+            ]),
+            patch("workspace.runner.transfer", return_value={"status": 200}) as transfer,
+            patch("workspace.runner.service_credentials") as credentials,
+        ):
+            curl = self.write("run/curl", payload)
+            self.assertEqual(curl.status_code, 200)
+            self.assertIn(url, curl.json()["command"])
+            transfer.assert_not_awaited()
+            response = self.write("run", payload)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["status"], 200)
+            transfer.assert_awaited_once()
+            prepared, _, ip, *_ = transfer.await_args.args
+            self.assertEqual(prepared.url, url)
+            self.assertEqual(str(ip), "93.184.216.34")
+            self.assertEqual(prepared.credentials, {})
+            credentials.assert_not_called()
+
+    @override_settings(APPROVED_TARGETS=[])
+    def test_public_requests_require_https_and_public_dns(self):
+        self.sign_in(self.editor)
+        profile = PersonalEnvironment.objects.create(owner=self.editor, name="Public API")
+        payload = {"personal_environment": str(profile.pk)}
+        denied = self.write("run", {**payload, "definition": {"path": "http://public.example.test/catalog"}})
+        self.assertEqual(denied.status_code, 403)
+        self.assertIn("Use HTTPS", denied.json()["error"])
+        for family, address in [(socket.AF_INET, "10.20.0.5"), (socket.AF_INET6, "64:ff9b::a14:5")]:
+            with (
+                self.subTest(address=address),
+                patch("workspace.runner.socket.getaddrinfo", return_value=[
+                    (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 443)),
+                    (family, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, 443)),
+                ]),
+                patch("workspace.runner.transfer") as transfer,
+            ):
+                denied = self.write("run", {**payload, "definition": {"path": "https://public.example.test/catalog"}})
+                self.assertEqual(denied.status_code, 403)
+                self.assertIn("public IP addresses", denied.json()["error"])
+                transfer.assert_not_awaited()
 
     def test_curl_preview_is_shell_quoted_and_never_sends_or_includes_managed_credentials(self):
         self.sign_in(self.editor)
@@ -277,6 +326,14 @@ class WorkspaceTests(TestCase):
         scoped = self.sign_in(self.editor, Client())
         editor_profile = self.write("personal-environments", fields, client=scoped).json()["id"]
         self.assertEqual(self.write("run/curl", {**payload, "personal_environment": editor_profile}, client=scoped).status_code, 403)
+        with patch("workspace.environments.send") as send:
+            for path in ["https://PRODUCTION.example.test./stock", f"{self.production.origin}:8443/stock"]:
+                with self.subTest(path=path):
+                    denied = self.write("run", {
+                        **payload, "personal_environment": editor_profile, "definition": {"path": path},
+                    }, client=scoped)
+                    self.assertEqual(denied.status_code, 403)
+            send.assert_not_called()
 
         self.write("mfa", {"action": "setup", "password": TEST_PASSWORD})
         device = TOTPDevice.objects.get(user=self.admin)

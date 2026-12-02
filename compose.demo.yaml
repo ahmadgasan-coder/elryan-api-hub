@@ -1,0 +1,17 @@
+services:
+  app:
+    environment:
+      ELRYAN_DEMO_ROUTE: "1"
+    depends_on:
+      mock-api:
+        condition: service_started
+  mock-api:
+    image: ${APP_IMAGE:-elryan-endpoints:local}
+    command: ["python", "/mock_api.py"]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./ops/mock_api.py:/mock_api.py:ro
+    networks: [app]

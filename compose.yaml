@@ -1,0 +1,59 @@
+services:
+  db:
+    image: ${DB_IMAGE:-elryan-endpoints-postgres:18.7}
+    build:
+      context: .
+      dockerfile: ops/Postgres.Dockerfile
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: elryan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+    volumes:
+      - database:/var/lib/postgresql
+      - ./ops/postgres-init.sh:/docker-entrypoint-initdb.d/10-elryan.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d elryan"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    networks: [database]
+  app:
+    image: ${APP_IMAGE:-elryan-endpoints:local}
+    build: .
+    restart: unless-stopped
+    environment:
+      DJANGO_DEVELOPMENT: ${DJANGO_DEVELOPMENT:-0}
+      APP_HOSTS: ${APP_HOSTS:-}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      ELRYAN_APPROVED_TARGETS: ${ELRYAN_APPROVED_TARGETS:-[]}
+      ELRYAN_PRODUCTION_ENABLED: ${ELRYAN_PRODUCTION_ENABLED:-0}
+      ELRYAN_CREDENTIALS_FILE: ${ELRYAN_CREDENTIALS_FILE:-}
+      ELRYAN_CA_FILE: ${ELRYAN_CA_FILE:-}
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-elryan}
+      DB_USER: elryan_app
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-8095}:8000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz/', timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+    networks: [database, app]
+networks:
+  database:
+    internal: true
+  app: {}
+volumes:
+  database:

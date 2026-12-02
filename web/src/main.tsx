@@ -1,5 +1,5 @@
-import { Activity, ArrowRight, Braces, Cable, Cloud, FilePlus2, FolderTree, Globe2, Layers3, LayoutGrid, LogOut, PanelLeft, Plus, ShieldCheck, Sparkles, Terminal, Upload, Users, X } from 'lucide-react'
-import { StrictMode, useEffect, useMemo, useRef, useState } from 'react'
+import { Activity, ArrowRight, Braces, Cable, Cloud, FilePlus2, FolderTree, Globe2, Layers3, LayoutGrid, LogOut, Moon, PanelLeft, Plus, ShieldCheck, Sparkles, Sun, Terminal, Upload, Users, X } from 'lucide-react'
+import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { Access } from './Access'
@@ -8,7 +8,7 @@ import { CollectionTree, type TreeAction } from './CollectionTree'
 import { ImportDialog, TreeDialog } from './Dialogs'
 import { PersonalEnvironmentsPage } from './PersonalEnvironments'
 import { RequestEditor } from './RequestPane'
-import { api, message, type Definition, type Item, type Library, type PersonalEnvironment, type RequestItem, type Session, type Tab, type User } from './api'
+import { api, message, type Definition, type Item, type Library, type PersonalEnvironment, type RequestItem, type Session, type Tab, type Theme, type User } from './api'
 import { Brand, Empty, MethodBadge, Notice, Spinner } from './ui'
 import './styles.css'
 
@@ -69,7 +69,9 @@ function Overview({ user, library, environmentCount, onImport, onCreate, onSelec
   </div>
 }
 
-function Workspace({ user, onSessionChange }: { user: User; onSessionChange: () => Promise<void> }) {
+function Workspace({ user, theme, onThemeChange, onSessionChange }: {
+  user: User; theme: Theme; onThemeChange: (theme: Theme) => Promise<void>; onSessionChange: () => Promise<void>
+}) {
   const [library, setLibrary] = useState<Library>(emptyLibrary)
   const [environments, setEnvironments] = useState<PersonalEnvironment[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -83,6 +85,7 @@ function Workspace({ user, onSessionChange }: { user: User; onSessionChange: () 
   const [mobile, setMobile] = useState(false)
   const [picking, setPicking] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [pendingTheme, setPendingTheme] = useState<Theme | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [retry, setRetry] = useState(0)
@@ -91,6 +94,7 @@ function Workspace({ user, onSessionChange }: { user: User; onSessionChange: () 
   const currentSelection = useRef(selected)
   currentSelection.current = selected
   const admin = user.role === 'admin'
+  const activeTheme = pendingTheme ?? theme
   const selectedCollection = selected && library.collections.find(row => row.id === selected.collection)
   const dirty = useMemo(() => draft !== null && selected !== null &&
     serializedDefinition(draft) !== serializedDefinition(selected.definition), [draft, selected])
@@ -118,6 +122,17 @@ function Workspace({ user, onSessionChange }: { user: User; onSessionChange: () 
     void refresh(controller.signal)
     return () => { controller.abort(); picker.current?.abort() }
   }, [retry])
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const browserColor = document.querySelector('meta[name="theme-color"]')
+    const defaultColor = browserColor?.getAttribute('content')
+    root.dataset.theme = activeTheme
+    if (activeTheme === 'dark') browserColor?.setAttribute('content', '#0b1020')
+    return () => {
+      delete root.dataset.theme
+      if (defaultColor) browserColor?.setAttribute('content', defaultColor)
+    }
+  }, [activeTheme])
   useEffect(() => {
     if (!notice) return
     const timeout = window.setTimeout(() => setNotice(''), 4200)
@@ -215,6 +230,14 @@ function Workspace({ user, onSessionChange }: { user: User; onSessionChange: () 
     if (next === 'workspace') { workspaceHome(); return }
     cancelPick(); setTab(next); setMobile(false); setError('')
   }
+  async function toggleTheme() {
+    if (pendingTheme !== null) return
+    const next = theme === 'dark' ? 'light' : 'dark'
+    setPendingTheme(next)
+    try { await onThemeChange(next) }
+    catch (error) { fail(error) }
+    finally { setPendingTheme(null) }
+  }
   async function signOut() {
     if (!discard()) return
     try { await api('logout', 'POST'); await onSessionChange() } catch (error) { fail(error) }
@@ -228,6 +251,9 @@ function Workspace({ user, onSessionChange }: { user: User; onSessionChange: () 
       <div className="topbar-right">
         <div className="topbar-person"><div className="avatar" aria-hidden="true">{user.name.slice(0, 2).toUpperCase()}</div>
           <div className="topbar-name"><strong>{user.name}</strong><span>{admin ? 'Admin' : 'Editor'}</span></div></div>
+        <button type="button" className="icon-button" aria-label="Dark mode" aria-pressed={activeTheme === 'dark'}
+          aria-disabled={pendingTheme !== null} title={activeTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          onClick={toggleTheme}>{activeTheme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
         <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={signOut}><LogOut size={18} /></button>
       </div>
     </header>
@@ -291,6 +317,10 @@ function App() {
   function retry(signal?: AbortSignal) {
     void refresh(signal).catch(error => { if (!signal?.aborted) setError(message(error)) })
   }
+  async function saveTheme(userId: number, theme: Theme) {
+    const saved = await api<{ theme: Theme }>('preferences', 'PATCH', { theme })
+    setSession(current => current?.user?.id === userId ? { ...current, theme: saved.theme } : current)
+  }
   useEffect(() => { const controller = new AbortController(); retry(controller.signal); return () => controller.abort() }, [])
   useEffect(() => {
     const expired = () => retry()
@@ -299,10 +329,12 @@ function App() {
   }, [])
   if (!session) return <div className="boot"><Brand />{error ? <><Notice>{error}</Notice>
     <button className="button secondary" onClick={() => retry()}>Retry</button></> : <div className="inline-loading"><Spinner /> Opening workspace…</div>}</div>
-  return !session.user || invite ? <Access key={invite || 'sign-in'} invite={invite} onSuccess={refresh} />
-    : <Workspace key={`${session.user.id}-${session.user.role}`} user={session.user} onSessionChange={async () => {
-      try { await refresh() } catch (error) { setSession(null); setError(message(error)) }
-    }} />
+  const { user, theme } = session
+  return !user || invite ? <Access key={invite || 'sign-in'} invite={invite} onSuccess={refresh} />
+    : <Workspace key={`${user.id}-${user.role}`} user={user} theme={theme} onThemeChange={next => saveTheme(user.id, next)}
+      onSessionChange={async () => {
+        try { await refresh() } catch (error) { setSession(null); setError(message(error)) }
+      }} />
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)

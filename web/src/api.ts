@@ -1,4 +1,5 @@
 export type Role = 'admin' | 'editor'
+export type Theme = 'light' | 'dark'
 export type Tab = 'workspace' | 'users' | 'environments' | 'activity'
 export const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const
 export type Method = typeof methods[number]
@@ -12,7 +13,7 @@ export interface User {
   pending: boolean
   role: Role
 }
-export interface Session { user: User | null; production_enabled: boolean }
+export interface Session { user: User | null; theme: Theme; production_enabled: boolean }
 export interface Row { key: string; value: string; enabled: boolean }
 export type Variables = Record<string, string>
 export interface Definition {

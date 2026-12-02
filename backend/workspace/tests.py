@@ -50,6 +50,22 @@ class WorkspaceTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(client.get("/api/collections/").status_code, 200)
 
+    def test_theme_preference_is_private_and_persists_across_sessions(self):
+        self.assertEqual(self.write("preferences", {"theme": "dark"}, "patch").status_code, 401)
+        self.sign_in(self.editor)
+        self.assertEqual(self.client.get("/api/session/").json()["theme"], "light")
+        self.assertEqual(self.write("preferences", {"theme": "invalid"}, "patch").status_code, 400)
+        self.assertEqual(self.write("preferences", {"theme": "dark"}, "patch").json(), {"theme": "dark"})
+        self.assertEqual(self.write("logout", {}).status_code, 200)
+        self.assertEqual(self.client.get("/api/session/").json()["theme"], "light")
+
+        other = self.sign_in(self.admin, Client())
+        self.assertEqual(other.get("/api/session/").json()["theme"], "light")
+        again = self.sign_in(self.editor, Client())
+        self.assertEqual(again.get("/api/session/").json()["theme"], "dark")
+        self.assertEqual(self.write("preferences", {"theme": "light"}, "patch", again).status_code, 200)
+        self.assertEqual(again.get("/api/session/").json()["theme"], "light")
+
     def test_editor_cannot_manage_users_or_production(self):
         self.sign_in(self.editor)
         targets = self.client.get("/api/targets/").json()

@@ -4,6 +4,7 @@ from . import accounts, collections, environments, personal_environments
 
 urlpatterns = [
     path("session/", accounts.session),
+    path("preferences/", accounts.preferences),
     path("login/", accounts.sign_in),
     path("logout/", accounts.sign_out),
     path("activate/", accounts.accept_invite),

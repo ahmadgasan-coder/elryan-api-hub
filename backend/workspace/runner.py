@@ -190,11 +190,13 @@ class PreparedRun:
         }
 
 
-def prepare(target, data, collection_variables, *, base_path=""):
+def prepare(target, data, collection_variables, *, base_path="", guest=False):
     route = approved_targets().get((target.environment, target.origin))
     if route is None and not isinstance(target, EnvironmentDestination):
         raise InputError("This service is no longer approved.", 403)
     networks, demo = route or ((), False)
+    if guest:
+        networks = ()
     values = {**collection_variables, **target.variables}
 
     def substitute(value, *, encode=False):
@@ -219,11 +221,13 @@ def prepare(target, data, collection_variables, *, base_path=""):
     query_rows += [
         (substitute(row["key"]), substitute(row["value"])) for row in data["params"] if row["enabled"] and row["key"]
     ]
+    if guest and any(sensitive_name(key) and value for key, value in query_rows):
+        raise InputError("Guest requests cannot send credentials in query parameters.", 403)
     url = str(httpx.URL(target.origin + base_path + path, params=query_rows))
     if len(url) > 12000:
         raise InputError("The resolved URL is too long.")
 
-    credentials = service_credentials(target) if route is not None else {}
+    credentials = service_credentials(target) if route is not None and not guest else {}
     managed = {name.lower() for name in credentials}
     headers = []
     for row in data["headers"]:

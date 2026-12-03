@@ -1,12 +1,33 @@
-import { AlertCircle, Check, LoaderCircle, X } from 'lucide-react'
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { AlertCircle, Check, LoaderCircle, Moon, Sun, X } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 
-import type { Method } from './api'
+import type { Method, Theme } from './api'
 import logo from './elryan-logo.png'
 
 export function Brand() {
   return <div className="brand"><img src={logo} width="96" height="24" alt="Elryan" /><span />
     <strong>API Hub</strong></div>
+}
+
+export function usePageTheme(theme: Theme) {
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const browserColor = document.querySelector('meta[name="theme-color"]')
+    const defaultColor = browserColor?.getAttribute('content')
+    root.dataset.theme = theme
+    if (theme === 'dark') browserColor?.setAttribute('content', '#0b1020')
+    return () => {
+      delete root.dataset.theme
+      if (defaultColor) browserColor?.setAttribute('content', defaultColor)
+    }
+  }, [theme])
+}
+
+export function ThemeToggle({ theme, busy = false, onToggle }: { theme: Theme; busy?: boolean; onToggle: () => void }) {
+  const dark = theme === 'dark'
+  return <button type="button" className="icon-button" aria-label="Dark mode" aria-pressed={dark}
+    aria-disabled={busy} title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+    onClick={() => { if (!busy) onToggle() }}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
 }
 
 export function MethodBadge({ method }: { method: Method | '' | undefined }) {

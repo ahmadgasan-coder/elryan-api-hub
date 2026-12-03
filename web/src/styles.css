@@ -382,18 +382,19 @@ table tr:last-child td { border-bottom: 0; }
 .event-details { display: flex; flex-wrap: wrap; gap: 4px; }
 .event-details span { color: light-dark(#405a80, #adc1e9); background: var(--chip); border-radius: 4px; padding: 4px; font-size: 10px; overflow-wrap: anywhere; }
 
-.access-layout { display: grid; grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr); min-height: 100dvh; }
+.access-header > .brand { gap: clamp(9px, 1.3vw, 17px); }
+.access-header > .brand img { width: clamp(132px, 13vw, 176px); height: auto; }
+.access-header > .brand > span { height: clamp(21px, 2vw, 28px); }
+.access-header > .brand strong { font-size: clamp(15px, 1.4vw, 19px); }
+.access-header > .icon-button { width: 40px; height: 40px; color: var(--blue); border-color: var(--line); }
+.access-layout { display: grid; grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr); min-height: calc(100dvh - var(--topbar-height)); }
 .access-showcase {
-  display: grid; grid-template-rows: auto minmax(200px, 1fr) auto; gap: 8px; padding: clamp(26px, 5vw, 64px); position: relative;
+  display: grid; grid-template-rows: minmax(200px, 1fr) auto; gap: 8px; padding: clamp(26px, 5vw, 64px); position: relative;
   overflow: hidden; border-right: 1px solid light-dark(#bccfee, #31477a); background:
     radial-gradient(ellipse at 50% 38%, light-dark(#ccdfff, #284a89b8), transparent 67%),
     repeating-linear-gradient(0deg, #5f8ee41a 0 1px, transparent 1px 34px),
     repeating-linear-gradient(90deg, #5f8ee41a 0 1px, transparent 1px 34px), light-dark(#eaf1ff, #101c38);
 }
-.access-showcase > .brand { justify-self: start; gap: clamp(9px, 1.3vw, 17px); }
-.access-showcase > .brand img { width: clamp(132px, 13vw, 176px); height: auto; }
-.access-showcase > .brand > span { height: clamp(21px, 2vw, 28px); }
-.access-showcase > .brand strong { font-size: clamp(15px, 1.4vw, 19px); }
 .access-visual { position: relative; display: grid; align-items: center; justify-items: center; min-height: 230px; align-self: center; }
 .orbit-outer { width: min(90%, 430px); aspect-ratio: 1.6; transform: rotate(-21deg); }
 .orbit-inner { width: min(72%, 320px); aspect-ratio: 1.6; transform: rotate(24deg); border-color: #6c8ad570; }
@@ -454,7 +455,7 @@ table tr:last-child td { border-bottom: 0; }
 }
 @media (max-width: 520px) {
   .access-layout { grid-template-columns: 1fr; }
-  .access-showcase { border-right: 0; border-bottom: 1px solid var(--line); grid-template-rows: auto auto; padding: 17px 22px 20px; }
+  .access-showcase { border-right: 0; border-bottom: 1px solid var(--line); grid-template-rows: auto; padding: 17px 22px 20px; }
   .access-visual, .access-tags { display: none; }
   .access-copy { margin-top: 7px; }
   .access-copy h1 { font-size: 36px; }

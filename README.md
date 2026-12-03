@@ -1,6 +1,8 @@
 # Elryan API Hub
 
-An internal Postman-style workspace. The team shares collections and requests, while each user creates or imports their own environments. Run a request against any public HTTPS host or copy it as cURL. Only Admins can manage users or use configured Production destinations when enabled.
+An internal Postman-style workspace. The team shares collections and requests, and Editors can create or import private environments. Run a request against any public HTTPS host or copy it as cURL. Only Admins can manage users or use configured Production destinations when enabled.
+
+**Guest access:** Visitors can select **Enter as a guest** without an account. All collections, folders, and saved requests are visible by default. Guests can run saved `GET` and `HEAD` requests without a body against a shared public Staging URL, without server-managed credentials. Request bodies, notes, ticket references, and collection variables are available only to signed-in team members. Admins can share Staging environments from **My environments**. Editors can use them alongside their private environments.
 
 ## Tech stack
 
@@ -96,6 +98,6 @@ demo up -d --wait
    docker compose up -d --wait app
    ```
 
-4. **Share the HTTPS URL.** Point internal DNS at the server and configure its HTTPS reverse proxy to forward to `127.0.0.1:8095`. Preserve `Host`, set `X-Forwarded-Proto` from the proxy’s actual scheme, and allow 25 MiB uploads for Postman imports. Restrict access to the company network or VPN. Check `/healthz/`, then use **Team access → Create user** to give each teammate their own setup link and Editor account. Everyone uses the same URL and shared database.
+4. **Share the HTTPS URL.** Configure DNS and an HTTPS reverse proxy that forwards to `127.0.0.1:8095`. Preserve `Host`, set `X-Forwarded-Proto` from the proxy’s actual scheme, and allow 25 MiB uploads for Postman imports. Check `/healthz/`, then use **Team access → Create user** to give each teammate their own setup link and Editor account. Visitors who can reach the URL can enter as Guests.
 
 Use `docker compose stop` and `docker compose up -d --wait` to stop or start the server later. Back up the PostgreSQL volume before upgrades.

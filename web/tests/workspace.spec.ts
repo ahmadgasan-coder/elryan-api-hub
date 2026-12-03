@@ -241,3 +241,76 @@ test('switches theme without disturbing a draft and saves it across browser sess
     await expect(root).toHaveCSS('background-color', 'rgb(246, 248, 252)')
   }
 })
+
+test('Guests can browse every request and run a saved GET in a shared Staging environment', async ({ page, browser }) => {
+  await signIn(page)
+  const adminRequest = page.request
+  const headers = { 'X-CSRFToken': (await page.context().cookies()).find(cookie => cookie.name === 'elryan_csrf')!.value }
+  const name = `Guest catalog ${Date.now()}`
+  const collectionResponse = await adminRequest.post('/api/collections/', { headers, data: { name } })
+  expect(collectionResponse.ok()).toBeTruthy()
+  const { id: collection } = await collectionResponse.json()
+  const visitor = await browser.newContext()
+  try {
+    const created = await adminRequest.post('/api/items/', {
+      headers, data: { collection, kind: 'request', name: 'Public product list', definition: { path: '/api/products' } },
+    })
+    expect(created.ok()).toBeTruthy()
+    const post = await adminRequest.post('/api/items/', {
+      headers, data: { collection, kind: 'request', name: 'Create a test product', definition: { method: 'POST', path: '/api/products' } },
+    })
+    expect(post.ok()).toBeTruthy()
+    await page.reload()
+    await page.getByRole('button', { name: 'My environments', exact: true }).click()
+    await page.getByRole('button', { name: 'New environment' }).click()
+    await page.getByLabel('Environment name').fill(name)
+    await page.getByLabel('Key 1', { exact: true }).fill('host')
+    await page.getByLabel('Value 1', { exact: true }).fill('http://mock-api:8050')
+    await page.getByLabel('Share with Editors and Guests').check()
+    await expect(page.getByRole('dialog').getByRole('combobox')).toHaveCount(0)
+    await expect(page.getByText('Use {{variableName}} to reference a variable in a request.', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Save environment' }).click()
+    await expect(page.getByRole('button', { name: `Edit ${name}` })).toBeVisible()
+
+    const guest = await visitor.newPage()
+    await guest.goto('/')
+    const guestTheme = guest.getByRole('banner').getByRole('button', { name: 'Dark mode' })
+    await expect(guest.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+    await expect(guestTheme).toHaveAttribute('aria-pressed', 'false')
+    await guestTheme.click()
+    await expect(guest.locator('html')).toHaveCSS('background-color', 'rgb(11, 16, 32)')
+    await guest.reload()
+    await expect(guestTheme).toHaveAttribute('aria-pressed', 'true')
+    await guest.getByRole('button', { name: 'Enter as a guest' }).click()
+    const guestSidebar = guest.getByRole('region', { name: 'Collections' })
+    await expect(guest.getByRole('heading', { name: 'API Workspace' })).toBeVisible()
+    await expect(guestSidebar.getByRole('button', { name: 'Demo storefront', exact: true })).toBeVisible()
+    await expect(guestTheme).toHaveAttribute('aria-pressed', 'true')
+    await guest.reload()
+    await expect(guestSidebar).toBeVisible()
+    await expect(guestTheme).toHaveAttribute('aria-pressed', 'true')
+    await expect(guest.getByRole('button', { name: 'New collection', exact: true })).toHaveCount(0)
+    await guestSidebar.getByRole('button', { name, exact: true }).click()
+    await guestSidebar.getByRole('button', { name: 'POST Create a test product' }).click()
+    await expect(guest.getByRole('heading', { name: 'Create a test product' })).toBeVisible()
+    await expect(guest.getByLabel('Request path')).toHaveValue('/api/products')
+    await expect(guest.getByRole('button', { name: 'Send request' })).toHaveCount(0)
+    await guestSidebar.getByRole('button', { name: 'GET Public product list' }).click()
+    await expect(guest.getByLabel('Request path')).not.toBeEditable()
+    const environment = guest.getByLabel('Request environment')
+    await expect(environment.getByRole('option', { name: 'Browser staging', exact: true })).toHaveCount(0)
+    await environment.selectOption({ label: name })
+    await guest.getByRole('button', { name: 'Send request' }).click()
+    await expect(guest.getByText('200 OK', { exact: true })).toBeVisible()
+    await guestTheme.click()
+    await expect(guest.locator('html')).toHaveCSS('background-color', 'rgb(246, 248, 252)')
+    await guest.getByRole('button', { name: 'Exit guest mode' }).click()
+    await expect(guest.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+  } finally {
+    await visitor.close()
+    const { environments } = await (await adminRequest.get('/api/personal-environments/')).json()
+    const shared = environments.find((environment: { name: string }) => environment.name === name)
+    if (shared) await adminRequest.delete(`/api/personal-environments/${shared.id}/`, { headers })
+    await adminRequest.delete(`/api/collections/${collection}/`, { headers, data: { confirm: name } })
+  }
+})

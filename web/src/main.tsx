@@ -1,5 +1,5 @@
-import { Activity, ArrowRight, Braces, Cable, Cloud, FilePlus2, FolderTree, Globe2, Layers3, LayoutGrid, LogOut, Moon, PanelLeft, Plus, ShieldCheck, Sparkles, Sun, Terminal, Upload, Users, X } from 'lucide-react'
-import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, ArrowRight, Braces, Cable, Cloud, FilePlus2, FolderTree, Globe2, Layers3, LayoutGrid, LogOut, PanelLeft, Plus, ShieldCheck, Sparkles, Terminal, Upload, Users, X } from 'lucide-react'
+import { StrictMode, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { Access } from './Access'
@@ -9,7 +9,7 @@ import { ImportDialog, TreeDialog } from './Dialogs'
 import { PersonalEnvironmentsPage } from './PersonalEnvironments'
 import { RequestEditor } from './RequestPane'
 import { api, message, type Definition, type Item, type Library, type PersonalEnvironment, type RequestItem, type Session, type Tab, type Theme, type User } from './api'
-import { Brand, Empty, MethodBadge, Notice, Spinner } from './ui'
+import { Brand, Empty, MethodBadge, Notice, Spinner, ThemeToggle, usePageTheme } from './ui'
 import './styles.css'
 
 const emptyLibrary: Library = { collections: [], items: [] }
@@ -29,21 +29,23 @@ function serializedDefinition(value: Definition | null | undefined) {
 }
 
 function Overview({ user, library, environmentCount, onImport, onCreate, onSelect }: {
-  user: User; library: Library; environmentCount: number; onImport: () => void; onCreate: () => void; onSelect: (id: string) => void
+  user: User | null; library: Library; environmentCount: number; onImport: () => void; onCreate: () => void; onSelect: (id: string) => void
 }) {
   const requests = library.items.filter(item => item.kind === 'request')
   const folders = library.items.length - requests.length
   return <div className="overview view-enter">
     <div className="page-heading"><div><div className="eyebrow"><span className="signal-dot" /> DEVELOPER WORKSPACE</div>
-      <h1>API Workspace</h1><p>Welcome, {user.first_name || user.username}. Here’s where your team builds and tests API requests.</p></div>
-      <button className="button secondary" onClick={onImport}><Upload size={17} /> Import JSON</button></div>
+      <h1>API Workspace</h1><p>{user ? `Welcome, ${user.first_name || user.username}. Here’s where your team builds and tests API requests.`
+        : 'Browse saved requests and run eligible GET or HEAD requests in a shared Staging environment.'}</p></div>
+      {user && <button className="button secondary" onClick={onImport}><Upload size={17} /> Import JSON</button>}</div>
     <section className="hero">
       <div className="hero-copy"><span className="hero-tag"><Sparkles size={14} /> ELRYAN API HUB</span>
         <h2>From ticket to<br /><span>tested endpoint.</span></h2>
-        <p>Organize requests in collections, test them on Staging, and give your team a reproducible starting point.</p>
-        <button className="button primary" onClick={onCreate}>
+        <p>{user ? 'Organize requests in collections, test them on Staging, and give your team a reproducible starting point.'
+          : 'Select a request from Collections to get started.'}</p>
+        {user && <button className="button primary" onClick={onCreate}>
           {library.collections.length ? <FilePlus2 size={18} /> : <Plus size={18} />}
-          {library.collections.length ? 'New request' : 'Create collection'} <ArrowRight size={16} /></button>
+          {library.collections.length ? 'New request' : 'Create collection'} <ArrowRight size={16} /></button>}
       </div>
       <div className="hero-art" aria-hidden="true">
         <div className="art-orbit art-orbit-a" /><div className="art-orbit art-orbit-b" />
@@ -57,20 +59,23 @@ function Overview({ user, library, environmentCount, onImport, onCreate, onSelec
       <div className="stat-card"><span className="stat-icon indigo"><Layers3 size={20} /></span><div><strong>{library.collections.length}</strong><span>Collections</span></div></div>
       <div className="stat-card"><span className="stat-icon teal"><FolderTree size={20} /></span><div><strong>{folders}</strong><span>Folders</span></div></div>
       <div className="stat-card"><span className="stat-icon purple"><Braces size={20} /></span><div><strong>{requests.length}</strong><span>Saved requests</span></div></div>
-      <div className="stat-card"><span className="stat-icon green"><Cloud size={20} /></span><div><strong>{environmentCount}</strong><span>My environments</span></div></div>
+      <div className="stat-card"><span className="stat-icon green"><Cloud size={20} /></span><div><strong>{environmentCount}</strong><span>{user ? 'Environments' : 'Shared environments'}</span></div></div>
     </div>
     <section className="panel overview-recent">
       <div className="panel-heading"><span><Activity size={18} /> Recently updated requests</span></div>
       {requests.length ? <ul className="recent-list">{[...requests].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 5).map(item => <li key={item.id}>
         <button onClick={() => onSelect(item.id)}><MethodBadge method={item.method} /><strong>{item.name}</strong>
           <span>{library.collections.find(row => row.id === item.collection)?.name}</span><ArrowRight size={16} /></button>
-      </li>)}</ul> : <Empty icon={<Terminal size={23} />} title="No requests yet">Create a request or import an existing Postman collection.</Empty>}
+      </li>)}</ul> : <Empty icon={<Terminal size={23} />} title="No requests yet">
+        {user ? 'Create a request or import an existing Postman collection.'
+          : 'Saved requests will appear here.'}
+      </Empty>}
     </section>
   </div>
 }
 
 function Workspace({ user, theme, onThemeChange, onSessionChange }: {
-  user: User; theme: Theme; onThemeChange: (theme: Theme) => Promise<void>; onSessionChange: () => Promise<void>
+  user: User | null; theme: Theme; onThemeChange: (theme: Theme) => Promise<void>; onSessionChange: () => Promise<void>
 }) {
   const [library, setLibrary] = useState<Library>(emptyLibrary)
   const [environments, setEnvironments] = useState<PersonalEnvironment[]>([])
@@ -93,7 +98,8 @@ function Workspace({ user, theme, onThemeChange, onSessionChange }: {
   const picker = useRef<AbortController | null>(null)
   const currentSelection = useRef(selected)
   currentSelection.current = selected
-  const admin = user.role === 'admin'
+  const admin = user?.role === 'admin'
+  const displayName = user?.name ?? 'Guest'
   const activeTheme = pendingTheme ?? theme
   const selectedCollection = selected && library.collections.find(row => row.id === selected.collection)
   const dirty = useMemo(() => draft !== null && selected !== null &&
@@ -122,17 +128,7 @@ function Workspace({ user, theme, onThemeChange, onSessionChange }: {
     void refresh(controller.signal)
     return () => { controller.abort(); picker.current?.abort() }
   }, [retry])
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    const browserColor = document.querySelector('meta[name="theme-color"]')
-    const defaultColor = browserColor?.getAttribute('content')
-    root.dataset.theme = activeTheme
-    if (activeTheme === 'dark') browserColor?.setAttribute('content', '#0b1020')
-    return () => {
-      delete root.dataset.theme
-      if (defaultColor) browserColor?.setAttribute('content', defaultColor)
-    }
-  }, [activeTheme])
+  usePageTheme(activeTheme)
   useEffect(() => {
     if (!notice) return
     const timeout = window.setTimeout(() => setNotice(''), 4200)
@@ -249,12 +245,11 @@ function Workspace({ user, theme, onThemeChange, onSessionChange }: {
         aria-expanded={mobile} onClick={() => setMobile(!mobile)}>{mobile ? <X size={21} /> : <PanelLeft size={21} />}</button>
         <button className="brand-button" aria-label="Workspace home" onClick={workspaceHome}><Brand /></button></div>
       <div className="topbar-right">
-        <div className="topbar-person"><div className="avatar" aria-hidden="true">{user.name.slice(0, 2).toUpperCase()}</div>
-          <div className="topbar-name"><strong>{user.name}</strong><span>{admin ? 'Admin' : 'Editor'}</span></div></div>
-        <button type="button" className="icon-button" aria-label="Dark mode" aria-pressed={activeTheme === 'dark'}
-          aria-disabled={pendingTheme !== null} title={activeTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          onClick={toggleTheme}>{activeTheme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
-        <button className="icon-button" aria-label="Sign out" title="Sign out" onClick={signOut}><LogOut size={18} /></button>
+        <div className="topbar-person"><div className="avatar" aria-hidden="true">{displayName.slice(0, 2).toUpperCase()}</div>
+          <div className="topbar-name"><strong>{displayName}</strong>{user && <span>{admin ? 'Admin' : 'Editor'}</span>}</div></div>
+        <ThemeToggle theme={activeTheme} busy={pendingTheme !== null} onToggle={toggleTheme} />
+        <button className="icon-button" aria-label={user ? 'Sign out' : 'Exit guest mode'} title={user ? 'Sign out' : 'Exit guest mode'}
+          onClick={signOut}><LogOut size={18} /></button>
       </div>
     </header>
     <div className="app-body">
@@ -264,10 +259,11 @@ function Workspace({ user, theme, onThemeChange, onSessionChange }: {
           <div><strong>Elryan API Hub</strong><small>INTERNAL API TOOLKIT</small></div></div>
         <nav className="navigation" aria-label="Workspace sections">{nav.filter(item => admin || !item.admin).map(({ tab: key, name, icon: Icon }) =>
           <button className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} key={key} onClick={() => changeTab(key)}>
-            <Icon size={18} />{name}</button>)}</nav>
+            <Icon size={18} />{!user && key === 'environments' ? 'Shared environments' : name}</button>)}</nav>
         <CollectionTree library={library} selected={tab === 'workspace' ? selected?.id ?? null : null} open={open}
-          setOpen={toggle} searchRef={search} onSelect={select} onAction={showAction} onImport={() => { setImporting(true); setMobile(false) }} onMove={move} />
-        <div className="sidebar-footer"><ShieldCheck size={15} /> Private team workspace <span>v1.0</span></div>
+          setOpen={toggle} searchRef={search} readOnly={!user} onSelect={select} onAction={showAction}
+          onImport={() => { setImporting(true); setMobile(false) }} onMove={move} />
+        <div className="sidebar-footer"><ShieldCheck size={15} /> {user ? 'Team workspace' : 'Read-only Guest access'} <span>v1.0</span></div>
       </aside>
       <main className="app-main" id="main-content">
         <Notice>{error}</Notice>
@@ -276,7 +272,7 @@ function Workspace({ user, theme, onThemeChange, onSessionChange }: {
         {loaded && tab === 'workspace' && (picking ? <div className="inline-loading"><Spinner /> Loading request…</div>
           : selected && draft ? <RequestEditor key={selected.id} item={selected} draft={draft}
             collection={selectedCollection?.name ?? 'Shared collection'} collectionVariables={selectedCollection?.variables}
-            userId={user.id} environments={environments} onManageEnvironments={() => changeTab('environments')}
+            userId={user?.id} environments={environments} onManageEnvironments={() => changeTab('environments')}
             dirty={dirty} saving={saving} onEdit={setDraft} onSave={save}
             onDelete={() => showAction({ type: 'delete', item: selected })} />
             : <Overview user={user} library={library} environmentCount={environments.length} onImport={() => setImporting(true)}
@@ -284,12 +280,12 @@ function Workspace({ user, theme, onThemeChange, onSessionChange }: {
                 ? showAction({ type: 'new', kind: 'request', collection: '', parent: null }, true)
                 : showAction({ type: 'collection' })} onSelect={select} />)}
         {loaded && admin && tab === 'users' && <UsersPage current={user} onSessionChange={() => void onSessionChange()} />}
-        {loaded && tab === 'environments' && <PersonalEnvironmentsPage environments={environments} refresh={refresh} />}
+        {loaded && tab === 'environments' && <PersonalEnvironmentsPage environments={environments} admin={admin} guest={!user} refresh={refresh} />}
         {loaded && admin && tab === 'activity' && <ActivityPage />}
       </main>
     </div>
     {notice && <div className="toast"><Notice success>{notice}</Notice></div>}
-    {action && <TreeDialog action={action} library={library} standalone={globalNew}
+    {user && action && <TreeDialog action={action} library={library} standalone={globalNew}
       onClose={() => setAction(null)} onChange={(notice, collection, parent, item) => {
         setAction(null); setNotice(notice); setError('')
         if (item && action.type === 'new') show(item)
@@ -299,7 +295,7 @@ function Workspace({ user, theme, onThemeChange, onSessionChange }: {
         }
         void refresh()
       }} />}
-    {importing && <ImportDialog
+    {user && importing && <ImportDialog
       onClose={() => setImporting(false)} onImported={collection => {
       setImporting(false); setNotice(`${collection.name} imported.`); reveal(collection.id); void refresh()
     }} />}
@@ -317,9 +313,10 @@ function App() {
   function retry(signal?: AbortSignal) {
     void refresh(signal).catch(error => { if (!signal?.aborted) setError(message(error)) })
   }
-  async function saveTheme(userId: number, theme: Theme) {
+  async function saveTheme(owner: Session, theme: Theme) {
     const saved = await api<{ theme: Theme }>('preferences', 'PATCH', { theme })
-    setSession(current => current?.user?.id === userId ? { ...current, theme: saved.theme } : current)
+    setSession(current => current && current.guest === owner.guest && current.user?.id === owner.user?.id
+      ? { ...current, theme: saved.theme } : current)
   }
   useEffect(() => { const controller = new AbortController(); retry(controller.signal); return () => controller.abort() }, [])
   useEffect(() => {
@@ -329,9 +326,10 @@ function App() {
   }, [])
   if (!session) return <div className="boot"><Brand />{error ? <><Notice>{error}</Notice>
     <button className="button secondary" onClick={() => retry()}>Retry</button></> : <div className="inline-loading"><Spinner /> Opening workspace…</div>}</div>
-  const { user, theme } = session
-  return !user || invite ? <Access key={invite || 'sign-in'} invite={invite} onSuccess={refresh} />
-    : <Workspace key={`${user.id}-${user.role}`} user={user} theme={theme} onThemeChange={next => saveTheme(user.id, next)}
+  const { user, guest, theme } = session
+  return (!user && !guest) || invite ? <Access key={invite || 'sign-in'} invite={invite} onSuccess={refresh} />
+    : <Workspace key={user ? `${user.id}-${user.role}` : 'guest'} user={user} theme={theme}
+      onThemeChange={next => saveTheme(session, next)}
       onSessionChange={async () => {
         try { await refresh() } catch (error) { setSession(null); setError(message(error)) }
       }} />

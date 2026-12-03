@@ -6,6 +6,7 @@ urlpatterns = [
     path("session/", accounts.session),
     path("preferences/", accounts.preferences),
     path("login/", accounts.sign_in),
+    path("guest/", accounts.enter_guest),
     path("logout/", accounts.sign_out),
     path("activate/", accounts.accept_invite),
     path("users/", accounts.users),

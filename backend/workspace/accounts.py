@@ -12,9 +12,9 @@ from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
-from .api import api, audit, consume_quota, data, digest, user_summary
+from .api import api, audit, consume_quota, data, digest, is_guest, user_summary
 from .definitions import InputError, text
-from .models import Invite, User
+from .models import Invite, PersonalEnvironment, User
 
 USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{2,62}[a-z0-9]")
 TOTP = re.compile(r"\d{6}", re.ASCII)
@@ -29,6 +29,8 @@ def clean_username(value):
 
 def sign_in_session(request, user):
     login(request, user)
+    request.session.pop("guest", None)
+    request.session.pop("guest_theme", None)
     request.session["user_version"] = str(user.session_version)
     request.session.pop("mfa_until", None)
 
@@ -37,18 +39,24 @@ def sign_in_session(request, user):
 @api("GET", access="public")
 def session(request):
     user = request.user
+    guest = is_guest(request)
+    theme = request.session.get("guest_theme", User.Theme.LIGHT) if guest else User.Theme.LIGHT
     return JsonResponse({
         "user": user_summary(user) if user.is_authenticated else None,
-        "theme": user.theme if user.is_authenticated else User.Theme.LIGHT,
+        "guest": guest,
+        "theme": user.theme if user.is_authenticated else theme,
         "production_enabled": bool(user.is_authenticated and user.role == User.Role.ADMIN and settings.PRODUCTION_ENABLED),
     })
 
 
-@api("PATCH")
+@api("PATCH", guest=("PATCH",))
 def preferences(request):
     theme = data(request).get("theme")
     if theme not in User.Theme.values:
         raise InputError("Choose Light or Dark mode.")
+    if is_guest(request):
+        request.session["guest_theme"] = theme
+        return JsonResponse({"theme": theme})
     updated = User.objects.filter(
         pk=request.user.pk, is_active=True, session_version=request.user.session_version,
     ).update(theme=theme)
@@ -73,7 +81,24 @@ def sign_in(request):
     return JsonResponse({"user": user_summary(user)})
 
 
-@api("POST")
+@api("POST", access="public")
+def enter_guest(request):
+    if request.user.is_authenticated:
+        raise InputError("You are already signed in.", 409)
+    if not is_guest(request):
+        theme = User.Theme.LIGHT
+        if request.content_type == "application/json" and request.body:
+            theme = data(request).get("theme", theme)
+        if theme not in User.Theme.values:
+            raise InputError("Choose Light or Dark mode.")
+        consume_quota("guest-entry", "all", 120, 60)
+        request.session.cycle_key()
+        request.session["guest"] = True
+        request.session["guest_theme"] = theme
+    return JsonResponse({"ok": True})
+
+
+@api("POST", guest=("POST",))
 def sign_out(request):
     logout(request)
     return JsonResponse({"ok": True})
@@ -169,6 +194,8 @@ def user_detail(request, user_id):
         if (user.role, user.is_active) != (role, active):
             user.role, user.is_active, user.session_version = role, active, uuid.uuid4()
             user.save(update_fields=["role", "is_active", "session_version"])
+            if role != User.Role.ADMIN or not active:
+                PersonalEnvironment.objects.filter(owner=user).exclude(shared_base="").update(shared_base="")
             Invite.objects.filter(user=user).delete()
             audit(request.user, "user.updated", user_id=user.pk, role=role, active=active)
     return JsonResponse({"user": user_summary(user)})

@@ -71,6 +71,7 @@ class PersonalEnvironment(models.Model):
     owner = models.ForeignKey(User, on_delete=models.CASCADE)
     name = models.CharField(max_length=100)
     variables = models.JSONField(default=dict, blank=True)
+    shared_base = models.CharField(max_length=80, blank=True, default="")
 
 
 class AuditEvent(models.Model):

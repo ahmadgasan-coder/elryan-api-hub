@@ -13,7 +13,7 @@ export interface User {
   pending: boolean
   role: Role
 }
-export interface Session { user: User | null; theme: Theme; production_enabled: boolean }
+export interface Session { user: User | null; guest: boolean; theme: Theme; production_enabled: boolean }
 export interface Row { key: string; value: string; enabled: boolean }
 export type Variables = Record<string, string>
 export interface Definition {
@@ -50,6 +50,8 @@ export interface PersonalEnvironment {
   id: string
   name: string
   variables: Variables
+  shared_base: string
+  owned: boolean
 }
 export interface EnvironmentImport {
   name: string

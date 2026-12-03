@@ -10,8 +10,9 @@ export type TreeAction =
   | { type: 'rename' | 'move' | 'delete'; item: Item }
   | { type: 'deleteCollection'; collection: Collection }
 
-export function CollectionTree({ library, selected, open, setOpen, searchRef, onSelect, onAction, onImport, onMove }: {
+export function CollectionTree({ library, selected, open, setOpen, searchRef, readOnly, onSelect, onAction, onImport, onMove }: {
   library: Library; selected: string | null; open: Set<string>; setOpen: (id: string) => void;
+  readOnly: boolean;
   searchRef: RefObject<HTMLInputElement | null>; onSelect: (id: string) => void;
   onAction: (action: TreeAction) => void; onImport: () => void;
   onMove: (item: Item, parent: string | null) => void
@@ -68,7 +69,7 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, on
       const expanded = open.has(item.id)
       return <li key={item.id}>
         <div className={`tree-line ${selected === item.id ? 'active' : ''} ${over === item.id ? 'drop-target' : ''}`}
-          draggable onDragStart={event => {
+          draggable={!readOnly} onDragStart={event => {
             event.dataTransfer.setData('text/plain', item.id)
             event.dataTransfer.effectAllowed = 'move'
             setDragging(item)
@@ -81,9 +82,9 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, on
               : <MethodBadge method={item.method} />}
             <span title={item.name}>{item.name}</span>
           </button>
-          <button className="icon-button tree-options" aria-label={`Actions for ${item.name}`} aria-expanded={menu === item.id}
-            onClick={() => setMenu(menu === item.id ? null : item.id)}><Ellipsis size={17} /></button>
-          {menu === item.id && <div className="tree-menu">
+          {!readOnly && <button className="icon-button tree-options" aria-label={`Actions for ${item.name}`} aria-expanded={menu === item.id}
+            onClick={() => setMenu(menu === item.id ? null : item.id)}><Ellipsis size={17} /></button>}
+          {!readOnly && menu === item.id && <div className="tree-menu">
             {folder && <>
               <button onClick={() => action({ type: 'new', kind: 'request', collection: item.collection, parent: item.id })}><FilePlus2 size={15} /> Add request</button>
               <button onClick={() => action({ type: 'new', kind: 'folder', collection: item.collection, parent: item.id })}><FolderPlus size={15} /> Add folder</button>
@@ -103,10 +104,10 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, on
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null) }}>
     <label className="search"><Search size={16} /><input ref={searchRef} aria-label="Search requests" placeholder="Find a request…" value={query}
       onChange={event => setQuery(event.target.value)} /><kbd>⌘ K</kbd></label>
-    <div className="sidebar-caption"><span>COLLECTIONS</span><div>
+    <div className="sidebar-caption"><span>COLLECTIONS</span>{!readOnly && <div>
       <button className="icon-button" aria-label="Import Postman collection" title="Import Postman collection" onClick={onImport}><Upload size={16} /></button>
       <button className="icon-button" aria-label="New collection" title="New collection" onClick={() => onAction({ type: 'collection' })}><FolderPlus size={17} /></button>
-    </div></div>
+    </div>}</div>
     {search ? <ul className="tree-root">{searchResults.length ? searchResults.map(item =>
       <li key={item.id}><button className="tree-button search-result" onClick={() => { onSelect(item.id); setQuery('') }}>
         <MethodBadge method={item.method} /><span>{item.name}<small>{collectionNames.get(item.collection)}</small></span></button></li>
@@ -120,19 +121,21 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, on
               {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               <Layers3 size={16} className="collection-icon" /><span title={collection.name}>{collection.name}</span>
             </button>
-            <button className="icon-button tree-options" aria-label={`Actions for ${collection.name}`} aria-expanded={menu === collection.id}
-              onClick={() => setMenu(menu === collection.id ? null : collection.id)}><Ellipsis size={17} /></button>
-            {menu === collection.id && <div className="tree-menu">
+            {!readOnly && <button className="icon-button tree-options" aria-label={`Actions for ${collection.name}`} aria-expanded={menu === collection.id}
+              onClick={() => setMenu(menu === collection.id ? null : collection.id)}><Ellipsis size={17} /></button>}
+            {!readOnly && menu === collection.id && <div className="tree-menu">
               <button onClick={() => action({ type: 'new', kind: 'request', collection: collection.id, parent: null })}><FilePlus2 size={15} /> Add request</button>
               <button onClick={() => action({ type: 'new', kind: 'folder', collection: collection.id, parent: null })}><FolderPlus size={15} /> Add folder</button>
               <button onClick={() => action({ type: 'collection', collection })}>Collection settings</button>
               <button className="danger-text" onClick={() => action({ type: 'deleteCollection', collection })}>Delete collection</button>
             </div>}
           </div>
-          {expanded && <ul className="tree-branch">{grouped.has(collection.id) ? branch(collection.id) : <li className="tree-empty">No requests yet.</li>}</ul>}
+          {expanded && <ul className="tree-branch">{grouped.has(collection.id) ? branch(collection.id)
+            : <li className="tree-empty">No requests yet.</li>}</ul>}
         </li>
       })}
-      {!library.collections.length && <li className="tree-placeholder"><Boxes size={19} /> Collections you create or import will appear here.</li>}
+      {!library.collections.length && <li className="tree-placeholder"><Boxes size={19} />
+        {readOnly ? 'No collections yet.' : 'Collections you create or import will appear here.'}</li>}
     </ul>}
   </section>
 }

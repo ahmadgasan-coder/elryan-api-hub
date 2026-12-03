@@ -6,25 +6,25 @@ import { ApiError, api, message, methods, type CurlPreview, type Definition, typ
 import { Empty, MethodBadge, Modal, Notice, Spinner } from './ui'
 
 function PairEditor({ rows, onChange, name, valueName = 'Value' }: {
-  rows: Row[]; onChange: (rows: Row[]) => void; name: string; valueName?: string
+  rows: Row[]; onChange?: (rows: Row[]) => void; name: string; valueName?: string
 }) {
   function update(index: number, patch: Partial<Row>) {
-    onChange(rows.map((row, position) => position === index ? { ...row, ...patch } : row))
+    onChange?.(rows.map((row, position) => position === index ? { ...row, ...patch } : row))
   }
   return <div className="pair-editor">
     {rows.length > 0 && <div className="pair-labels"><span /><span>{name}</span><span>{valueName}</span><span /></div>}
     {rows.map((row, index) => <div className="pair-row" key={index}>
-      <input type="checkbox" aria-label={`Enable row ${index + 1}`} checked={row.enabled}
+      <input type="checkbox" aria-label={`Enable row ${index + 1}`} checked={row.enabled} disabled={!onChange}
         onChange={event => update(index, { enabled: event.target.checked })} />
-      <input aria-label={`${name} ${index + 1}`} placeholder={name} value={row.key}
+      <input aria-label={`${name} ${index + 1}`} placeholder={name} value={row.key} readOnly={!onChange}
         onChange={event => update(index, { key: event.target.value })} />
-      <input aria-label={`${valueName} ${index + 1}`} placeholder={valueName} value={row.value}
+      <input aria-label={`${valueName} ${index + 1}`} placeholder={valueName} value={row.value} readOnly={!onChange}
         onChange={event => update(index, { value: event.target.value })} />
-      <button type="button" className="icon-button" aria-label={`Remove row ${index + 1}`}
-        onClick={() => onChange(rows.filter((_row, position) => position !== index))}><X size={16} /></button>
+      {onChange && <button type="button" className="icon-button" aria-label={`Remove row ${index + 1}`}
+        onClick={() => onChange(rows.filter((_row, position) => position !== index))}><X size={16} /></button>}
     </div>)}
-    <button className="button quiet" type="button" onClick={() => onChange([...rows, { key: '', value: '', enabled: true }])}
-      disabled={rows.length >= 150}><Plus size={16} /> Add row</button>
+    {onChange && <button className="button quiet" type="button" onClick={() => onChange([...rows, { key: '', value: '', enabled: true }])}
+      disabled={rows.length >= 150}><Plus size={16} /> Add row</button>}
   </div>
 }
 
@@ -171,7 +171,7 @@ const variablePattern = /{{\s*([A-Za-z_][A-Za-z0-9_.-]{0,79})\s*}}/g
 const noVariables: Variables = {}
 
 function RequestUrl({ path, variables, onChange }: {
-  path: string; variables: ReadonlyMap<string, string>; onChange: (path: string) => void
+  path: string; variables: ReadonlyMap<string, string>; onChange?: (path: string) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
   const highlight = useRef<HTMLDivElement>(null)
@@ -194,8 +194,8 @@ function RequestUrl({ path, variables, onChange }: {
     </div>}
     <input ref={input} className={`request-path mono ${matches.length ? 'has-variables' : ''}`}
       aria-label="Request path" placeholder="/api/products or {{baseUrl}}/api/products"
-      value={path} maxLength={8000} spellCheck={false} onScroll={syncScroll}
-      onChange={event => onChange(event.target.value)} />
+      value={path} maxLength={8000} spellCheck={false} readOnly={!onChange} onScroll={syncScroll}
+      onChange={event => onChange?.(event.target.value)} />
   </div>
 }
 
@@ -205,9 +205,10 @@ interface EditorProps {
 }
 
 export function RequestEditor({ userId, environments, onManageEnvironments, ...editor }: EditorProps & {
-  userId: number; environments: PersonalEnvironment[]; onManageEnvironments: () => void
+  userId?: number; environments: PersonalEnvironment[]; onManageEnvironments: () => void
 }) {
-  const storageKey = `elryan:environment:${userId}:${editor.item.id}`
+  const guest = userId === undefined
+  const storageKey = `elryan:environment:${userId ?? 'guest'}:${editor.item.id}`
   const [selected, setSelected] = useState(() => {
     try {
       const stored = localStorage.getItem(storageKey) ?? ''
@@ -221,16 +222,16 @@ export function RequestEditor({ userId, environments, onManageEnvironments, ...e
   }
   const selector = <label><Globe2 size={15} /><span>Environment</span>
     <select aria-label="Request environment" value={profile?.id ?? ''} onChange={event => change(event.target.value)}>
-      <option value="">Choose an environment</option>
+      <option value="">{guest ? 'Choose a shared environment' : 'Choose an environment'}</option>
       {environments.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
     </select>
   </label>
-  return <RequestPane {...editor} key={profile?.id} profile={profile} selector={selector} onManageEnvironments={onManageEnvironments} />
+  return <RequestPane {...editor} key={profile?.id} profile={profile} selector={selector} guest={guest} onManageEnvironments={onManageEnvironments} />
 }
 
-function RequestPane({ item, draft, collection, collectionVariables = noVariables, profile, selector, dirty, saving,
+function RequestPane({ item, draft, collection, collectionVariables = noVariables, profile, selector, guest, dirty, saving,
   onEdit, onSave, onDelete, onManageEnvironments }: EditorProps & {
-  profile?: PersonalEnvironment; selector: ReactNode; onManageEnvironments: () => void;
+  profile?: PersonalEnvironment; selector: ReactNode; guest: boolean; onManageEnvironments: () => void;
 }) {
   const [tab, setTab] = useState<keyof typeof tabLabels>('params')
   const [result, setResult] = useState<RunResult | null>(null)
@@ -252,6 +253,7 @@ function RequestPane({ item, draft, collection, collectionVariables = noVariable
   const referencedKeys = new Set([...path.matchAll(variablePattern)].map(match => match[1]))
   const update = (patch: Partial<Definition>) => onEdit({ ...draft, ...patch })
   const canPrepare = !!profile && !!path.trim()
+  const canRun = !guest || ((method === 'GET' || method === 'HEAD') && body.mode === 'none' && !!path.trim())
   const payload = {
     definition: draft, collection: item.collection,
     personal_environment: profile?.id,
@@ -267,8 +269,10 @@ function RequestPane({ item, draft, collection, collectionVariables = noVariable
     setError('')
     setPreview(null)
     try {
+      const runPayload = guest ? { item: item.id, revision: item.revision, personal_environment: profile?.id }
+        : { ...payload, confirmation, review_if_production: true }
       const response = await api<RunResult | (RunPreview & { review_required: true })>(
-        'run', 'POST', { ...payload, confirmation, review_if_production: true }, controller.signal,
+        'run', 'POST', runPayload, controller.signal,
       )
       if ('review_required' in response) setPreview(response)
       else setResult(response)
@@ -319,37 +323,42 @@ function RequestPane({ item, draft, collection, collectionVariables = noVariable
 
   return <div className="editor-view view-enter" onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !mfa && !preview && !mappedPath && !curl &&
-      !waiting && !curlLoading && canPrepare) { event.preventDefault(); void sendRequest() }
+      !waiting && !curlLoading && canRun && canPrepare) { event.preventDefault(); void sendRequest() }
   }}>
     <div className="page-heading editor-heading">
       <div><div className="breadcrumb"><span>Collections</span><ChevronRight size={13} /><span>{collection}</span></div>
-      <h1>{item.name}</h1><p>{draft.ticket ? <>Ticket: <span className="ticket-label">{draft.ticket}</span></> : 'Build, run, and share this request with your team.'}</p></div>
-      <div className="heading-actions">
+      <h1>{item.name}</h1><p>{draft.ticket ? <>Ticket: <span className="ticket-label">{draft.ticket}</span></>
+        : !guest ? 'Build, run, and share this request with your team.'
+          : canRun ? 'Run this saved request in a shared Staging environment.'
+            : 'Guests can only run saved GET and HEAD requests without a body.'}</p></div>
+      {!guest && <div className="heading-actions">
         {dirty && <span className="unsaved"><i /> Unsaved</span>}
         <button className="button secondary" disabled={!dirty || saving} onClick={onSave}>{saving ? <Spinner /> : <Save size={17} />} Save</button>
         <button className="button secondary delete-request" title="Delete request" aria-label="Delete request" onClick={onDelete}><Trash2 size={16} /></button>
-      </div>
+      </div>}
     </div>
     <div className="request-bar">
       <div className="request-bar-top">
-        <select aria-label="HTTP method" className={`method-select method-${method.toLowerCase()}`} value={method}
+        <select aria-label="HTTP method" className={`method-select method-${method.toLowerCase()}`} value={method} disabled={guest}
           onChange={event => update({ method: event.target.value as Definition['method'] })}>
           {methods.map(value => <option key={value}>{value}</option>)}
         </select>
-        <RequestUrl path={path} variables={variables} onChange={path => { update({ path }); setError('') }} />
-        <button className="button primary send-button" disabled={waiting || curlLoading || !canPrepare}
+        <RequestUrl path={path} variables={variables} onChange={guest ? undefined : path => { update({ path }); setError('') }} />
+        {canRun && <button className="button primary send-button" disabled={waiting || curlLoading || !canPrepare}
           onClick={() => sendRequest()} title="Send (Ctrl or Cmd + Enter)">
           {waiting ? <Spinner /> : <Play size={17} />} Send request <CornerDownLeft className="send-shortcut" size={14} />
-        </button>
+        </button>}
       </div>
       <div className="request-target">
         {selector}
-        {absoluteUrl && <button className="text-button" onClick={openMapping}>Use environment URL <ArrowRight size={14} /></button>}
-        <button className="text-button" onClick={onManageEnvironments}>Manage environments</button>
-        <button className="button secondary curl-button" disabled={!canPrepare || waiting || curlLoading} onClick={showCurl}>
-          {curlLoading ? <Spinner /> : <Code2 size={16} />} View cURL</button>
+        {!guest && <>
+          {absoluteUrl && <button className="text-button" onClick={openMapping}>Use environment URL <ArrowRight size={14} /></button>}
+          <button className="text-button" onClick={onManageEnvironments}>Manage environments</button>
+          <button className="button secondary curl-button" disabled={!canPrepare || waiting || curlLoading} onClick={showCurl}>
+            {curlLoading ? <Spinner /> : <Code2 size={16} />} View cURL</button>
+        </>}
       </div>
-      <div className="request-url-preview">
+      {(!guest || referencedKeys.size > 0) && <div className="request-url-preview">
         {referencedKeys.size === 0 ? <p>Use any variable from your selected environment with <code>{'{{variableName}}'}</code>.</p> : <>
           <span>URL variables</span>
           <dl className="request-url-values" aria-label="URL variables">
@@ -358,12 +367,12 @@ function RequestPane({ item, draft, collection, collectionVariables = noVariable
               return <div key={key}>
                 <dt><code className={`url-variable ${value ? '' : 'missing'}`}>{`{{${key}}}`}</code></dt>
                 <dd>{value ? <code>{value}</code> :
-                  value === '' ? 'Empty value' : profile ? `Not set for ${profile.name} or this collection` : 'Choose an environment'}</dd>
+                   value === '' ? 'Empty value' : profile ? `Not set for ${profile.name}${guest ? '' : ' or this collection'}` : 'Choose an environment'}</dd>
               </div>
             })}
           </dl>
         </>}
-      </div>
+      </div>}
     </div>
     <Notice>{error}</Notice>
     <div className="request-columns">
@@ -376,25 +385,29 @@ function RequestPane({ item, draft, collection, collectionVariables = noVariable
         </div>
         <div className="request-settings">
           {tab === 'params' && <><p className="field-intro"><List size={15} /> Query parameters are added to the request URL.</p>
-            <PairEditor rows={draft.params} onChange={params => update({ params })} name="Parameter" /></>}
-          {tab === 'headers' && <><p className="field-intro"><LockKeyhole size={15} /> Service credentials are applied on the server.</p>
-            <PairEditor rows={draft.headers} onChange={headers => update({ headers })} name="Header" /></>}
+            <PairEditor rows={draft.params} onChange={guest ? undefined : params => update({ params })} name="Parameter" /></>}
+          {tab === 'headers' && <><p className="field-intro"><LockKeyhole size={15} />
+            {guest ? 'Guest requests run without server-managed credentials.' : 'Service credentials are applied on the server.'}</p>
+            <PairEditor rows={draft.headers} onChange={guest ? undefined : headers => update({ headers })} name="Header" /></>}
           {tab === 'body' && <div className="body-settings"><label><Code2 size={16} /> Body type
-            <select aria-label="Body type" value={body.mode} onChange={event => update({ body: { ...body, mode: event.target.value as typeof body.mode } })}>
+            <select aria-label="Body type" value={body.mode} disabled={guest}
+              onChange={event => update({ body: { ...body, mode: event.target.value as typeof body.mode } })}>
               <option value="none">None</option><option value="json">JSON</option><option value="raw">Raw text</option><option value="urlencoded">URL-encoded form</option>
             </select></label>
             {body.mode === 'none' ? <p className="muted">This request has no body.</p>
+              : guest ? <p className="muted">Saved body contents are available to signed-in team members.</p>
               : body.mode === 'urlencoded' ? <PairEditor rows={body.fields} name="Field" onChange={fields => update({ body: { ...body, fields } })} />
               : <textarea className="body-input mono" aria-label="Request body" spellCheck={false} value={body.raw}
                 placeholder={body.mode === 'json' ? '{\n  "name": "Example"\n}' : 'Enter the raw request body'}
                 onChange={event => update({ body: { ...body, raw: event.target.value } })} />}
           </div>}
-          {tab === 'details' && <div className="request-details">
-            <label><span><GitBranch size={16} /> Ticket reference</span><input value={draft.ticket} maxLength={400}
-              placeholder="e.g. API-248 or a ticket URL" onChange={event => update({ ticket: event.target.value })} /></label>
-            <label><span><FileText size={16} /> Notes</span><textarea rows={5} value={draft.notes} maxLength={3000}
-              placeholder="What does this request do?" onChange={event => update({ notes: event.target.value })} /></label>
-          </div>}
+          {tab === 'details' && (guest ? <p className="field-intro">Ticket references and notes are available to signed-in team members.</p>
+            : <div className="request-details">
+              <label><span><GitBranch size={16} /> Ticket reference</span><input value={draft.ticket} maxLength={400}
+                placeholder="e.g. API-248 or a ticket URL" onChange={event => update({ ticket: event.target.value })} /></label>
+              <label><span><FileText size={16} /> Notes</span><textarea rows={5} value={draft.notes} maxLength={3000}
+                placeholder="What does this request do?" onChange={event => update({ notes: event.target.value })} /></label>
+            </div>)}
         </div>
       </section>
       <ResponsePanel result={result} waiting={waiting} onCancel={stopWaiting} />

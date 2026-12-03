@@ -11,12 +11,13 @@ function environmentRows(variables: Record<string, string> = {}): VariableRow[] 
   return rows.length ? rows : [{ key: '', value: '' }]
 }
 
-function EnvironmentDialog({ environment, importing, removing, onClose, onSaved }: {
+function EnvironmentDialog({ environment, importing, removing, admin, onClose, onSaved }: {
   environment?: PersonalEnvironment; importing?: boolean; removing?: boolean;
-  onClose: () => void; onSaved: (notice: string) => void
+  admin: boolean; onClose: () => void; onSaved: (notice: string) => void
 }) {
   const [name, setName] = useState(environment?.name ?? '')
   const [rows, setRows] = useState(() => environmentRows(environment?.variables))
+  const [sharing, setSharing] = useState(!!environment?.shared_base)
   const [imported, setImported] = useState<EnvironmentImport | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -55,7 +56,7 @@ function EnvironmentDialog({ environment, importing, removing, onClose, onSaved 
         if (entries.some(([key]) => !key)) throw new Error('Enter a key for each value.')
         if (new Set(entries.map(([key]) => key)).size !== entries.length) throw new Error('Use a different key on each row.')
         await api(path, environment ? 'PATCH' : 'POST', {
-          name, variables: Object.fromEntries(entries),
+          name, variables: Object.fromEntries(entries), ...(admin ? { shared: sharing } : {}),
         })
         onSaved(importing ? 'Personal environment imported.' : 'Personal environment saved.')
       }
@@ -66,7 +67,7 @@ function EnvironmentDialog({ environment, importing, removing, onClose, onSaved 
     importing ? 'Import Postman environment' : 'New personal environment'
   return <Modal title={title} onClose={onClose} busy={busy} subtitle={removing
     ? 'This removes your environment. Shared endpoints will still be available.'
-    : 'Use variables such as {{baseUrl}} and {{store}} in your requests.'} wide={!removing}>
+    : 'Use {{variableName}} to reference a variable in a request.'} wide={!removing}>
     <form className="modal-form" onSubmit={submit}>
       {importing && <label>Postman environment file<input type="file" accept=".json,application/json" disabled={busy}
         onChange={event => {
@@ -92,6 +93,8 @@ function EnvironmentDialog({ environment, importing, removing, onClose, onSaved 
           <button className="button quiet" type="button" disabled={rows.length >= 301}
             onClick={() => setRows(current => [...current, { key: '', value: '' }])}><Plus size={16} /> Add variable</button>
         </fieldset>
+        {admin && <label className="checkbox-label"><input type="checkbox" checked={sharing} disabled={busy}
+          onChange={event => setSharing(event.target.checked)} /> Share with Editors and Guests</label>}
       </>}
       <Notice>{error}</Notice>
       <div className="modal-actions">
@@ -104,32 +107,39 @@ function EnvironmentDialog({ environment, importing, removing, onClose, onSaved 
   </Modal>
 }
 
-export function PersonalEnvironmentsPage({ environments, refresh }: {
-  environments: PersonalEnvironment[]; refresh: () => Promise<void>
+export function PersonalEnvironmentsPage({ environments, admin, guest, refresh }: {
+  environments: PersonalEnvironment[]; admin: boolean; guest: boolean; refresh: () => Promise<void>
 }) {
   const [dialog, setDialog] = useState<{ environment?: PersonalEnvironment; importing?: boolean; removing?: boolean } | null>(null)
   const [notice, setNotice] = useState('')
   return <section className="admin-view view-enter">
-    <div className="page-heading"><div><div className="eyebrow">PERSONAL SETTINGS</div>
-      <h1>My environments</h1><p>Save your own variables, then choose an environment on each shared request.</p></div>
-      <div className="heading-actions">
+    <div className="page-heading"><div><div className="eyebrow">ENVIRONMENT SETTINGS</div>
+      <h1>{guest ? 'Shared environments' : 'My environments'}</h1>
+      <p>{guest ? 'Choose a shared Staging environment when running a request.'
+        : 'Choose a personal or shared environment on each request.'}</p></div>
+      {!guest && <div className="heading-actions">
         <button className="button secondary" onClick={() => setDialog({ importing: true })}><Upload size={16} /> Import JSON</button>
         <button className="button primary" onClick={() => setDialog({})}><Plus size={17} /> New environment</button>
-      </div></div>
+      </div>}</div>
     <Notice success>{notice}</Notice>
     <div className="panel admin-panel">
-      <div className="panel-heading"><span><Globe2 size={18} /> Personal environments</span><span className="count-chip">{environments.length}</span></div>
+      <div className="panel-heading"><span><Globe2 size={18} /> Available environments</span><span className="count-chip">{environments.length}</span></div>
       {environments.length ? <ul className="service-list">{environments.map(environment => {
         const count = Object.keys(environment.variables).length
         return <li key={environment.id}>
           <div><strong>{environment.name}</strong><small className="muted">{count} {count === 1 ? 'variable' : 'variables'}</small></div>
-          <button className="icon-button" aria-label={`Edit ${environment.name}`} onClick={() => setDialog({ environment })}><SlidersHorizontal size={16} /></button>
-          <button className="icon-button danger-text" aria-label={`Delete ${environment.name}`}
-            onClick={() => setDialog({ environment, removing: true })}><Trash2 size={16} /></button>
+          {environment.shared_base && <span className="count-chip">Shared</span>}
+          {environment.owned && <>
+            <button className="icon-button" aria-label={`Edit ${environment.name}`} onClick={() => setDialog({ environment })}><SlidersHorizontal size={16} /></button>
+            <button className="icon-button danger-text" aria-label={`Delete ${environment.name}`}
+              onClick={() => setDialog({ environment, removing: true })}><Trash2 size={16} /></button>
+          </>}
         </li>
-      })}</ul> : <Empty icon={<FlaskConical size={24} />} title="No personal environments">Create one here or import a Postman environment JSON file.</Empty>}
+      })}</ul> : <Empty icon={<FlaskConical size={24} />} title="No environments available">
+        {guest ? 'An Admin can share a Staging environment here.' : 'Create an environment or import a Postman environment JSON file.'}
+      </Empty>}
     </div>
-    {dialog && <EnvironmentDialog {...dialog} onClose={() => setDialog(null)}
+    {dialog && <EnvironmentDialog {...dialog} admin={admin} onClose={() => setDialog(null)}
       onSaved={notice => { setDialog(null); setNotice(notice); void refresh() }} />}
   </section>
 }

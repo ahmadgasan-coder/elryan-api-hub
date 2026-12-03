@@ -1,11 +1,13 @@
 import json
 
 from django.db import transaction
+from django.db.models import Q
 from django.http import JsonResponse
 
-from .api import api, consume_quota, data
+from .api import api, consume_quota, data, require_current_admin
 from .definitions import PERSONAL_VARIABLE_LIMIT, VARIABLE, InputError, sensitive_name, text, validate_json_text, variables
-from .models import PersonalEnvironment
+from .models import PersonalEnvironment, Target, User
+from .runner import URL_SCHEME, environment_destination
 
 MAX_IMPORT_BYTES = 256 * 1024
 
@@ -14,38 +16,97 @@ def owned_environments(user):
     return PersonalEnvironment.objects.filter(owner=user)
 
 
-def serialize(row):
-    return {"id": row.pk, "name": row.name, "variables": row.variables}
+def shared_environments():
+    return PersonalEnvironment.objects.filter(owner__is_active=True, owner__role=User.Role.ADMIN).exclude(shared_base="")
 
 
-def fields(payload):
+def available_environments(user):
+    if not user.is_authenticated:
+        return shared_environments()
+    return PersonalEnvironment.objects.filter(
+        Q(owner=user) | Q(pk__in=shared_environments().values("pk")),
+    )
+
+
+def serialize(row, user):
     return {
-        "name": text(payload.get("name", ""), "Environment name", 100),
-        "variables": variables(payload.get("variables", {}), allow_base_url=True),
+        "id": row.pk, "name": row.name, "variables": row.variables,
+        "shared_base": row.shared_base, "owned": row.owner_id == user.pk,
     }
 
 
-@api("GET", "POST")
+def shared_destination(shared_base, values):
+    target, _, _ = environment_destination(f"{{{{{shared_base}}}}}", values)
+    if target.environment != Target.Environment.STAGING:
+        raise InputError("Only Staging environments can be shared.")
+    return target
+
+
+def infer_shared_base(values, current_base):
+    if current_base in values:
+        return current_base
+    urls = {key for key, value in values.items() if URL_SCHEME.match(value.strip())}
+    if "baseUrl" in urls:
+        return "baseUrl"
+    for preferred in ("baseurl", "apibaseurl", "url", "host"):
+        matches = [key for key in urls if key.lower().replace("_", "").replace("-", "") == preferred]
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            break
+    if len(urls) == 1:
+        return urls.pop()
+    raise InputError("Set baseUrl to your Staging API URL before sharing this environment.")
+
+
+def fields(payload, current_base=""):
+    values = variables(payload.get("variables", {}), allow_base_url=True)
+    if "shared" in payload:
+        sharing = payload["shared"]
+        if not isinstance(sharing, bool):
+            raise InputError("Choose whether to share this environment.")
+        shared_base = infer_shared_base(values, current_base) if sharing else ""
+    else:
+        shared_base = text(payload.get("shared_base", current_base), "Shared URL variable", 80, required=False)
+    if shared_base:
+        if shared_base not in values:
+            raise InputError("Choose a URL variable from this environment to share it.")
+        shared_destination(shared_base, values)
+    return {
+        "name": text(payload.get("name", ""), "Environment name", 100),
+        "variables": values, "shared_base": shared_base,
+    }
+
+
+@api("GET", "POST", guest=("GET",))
 def personal_environments(request):
     if request.method == "GET":
-        return JsonResponse({"environments": [serialize(row) for row in owned_environments(request.user).order_by("name", "id")]})
-    row = PersonalEnvironment.objects.create(owner=request.user, **fields(data(request)))
-    return JsonResponse(serialize(row), status=201)
+        rows = available_environments(request.user).order_by("name", "id")
+        return JsonResponse({"environments": [serialize(row, request.user) for row in rows]})
+    payload = data(request)
+    with transaction.atomic():
+        if "shared" in payload or "shared_base" in payload:
+            require_current_admin(request.user, "Only Admins can share environments.")
+        row = PersonalEnvironment.objects.create(owner=request.user, **fields(payload))
+    return JsonResponse(serialize(row, request.user), status=201)
 
 
 @api("PATCH", "DELETE")
 def change_environment(request, environment_id):
+    payload = data(request) if request.method == "PATCH" else {}
     with transaction.atomic():
+        if "shared" in payload or "shared_base" in payload:
+            require_current_admin(request.user, "Only Admins can share environments.")
         row = owned_environments(request.user).filter(pk=environment_id).select_for_update().first()
         if row is None:
             raise InputError("This personal environment is unavailable.", 404)
         if request.method == "DELETE":
             row.delete()
             return JsonResponse({"ok": True})
-        for name, value in fields(data(request)).items():
+        for name, value in fields(payload, row.shared_base).items():
             setattr(row, name, value)
         row.save()
-    return JsonResponse(serialize(row))
+    return JsonResponse(serialize(row, request.user))
 
 
 @api("POST")

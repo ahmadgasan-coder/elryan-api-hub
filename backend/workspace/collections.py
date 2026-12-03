@@ -1,14 +1,15 @@
 import uuid
+from urllib.parse import parse_qsl
 
 from django.db import transaction
 from django.db.models import Max
 from django.http import JsonResponse
 
-from .api import api, audit, consume_quota, data
-from .definitions import InputError, definition, object_body, text, variables
+from .api import api, audit, consume_quota, data, is_guest
+from .definitions import InputError, definition, object_body, sensitive_name, text, variables
 from .models import Collection, Item, Target
 from .postman import MAX_DEPTH, MAX_ITEMS, CollectionImport, read_export
-from .runner import approved_targets
+from .runner import URL_SCHEME, approved_targets
 
 
 def identifier(value, label):
@@ -45,11 +46,33 @@ def collection_or_error(collection_id, *, locked=False):
     return collection
 
 
-@api("GET", "POST")
+def guest_request_detail(item):
+    saved = definition(item.definition)
+    path, _, query = saved["path"].partition("#")[0].partition("?")
+    scheme = URL_SCHEME.match(path)
+    if scheme or path.startswith("//"):
+        prefix = scheme[0] if scheme else "//"
+        authority, slash, suffix = path[len(prefix):].partition("/")
+        path = prefix + authority.rsplit("@", 1)[-1] + slash + suffix
+    if query and not any(sensitive_name(key) for key, _ in parse_qsl(query, keep_blank_values=True)):
+        path += "?" + query
+    saved["path"] = path
+    saved["body"] = {"mode": saved["body"]["mode"], "raw": "", "fields": []}
+    saved["notes"] = ""
+    saved["ticket"] = ""
+    for name in ("headers", "params"):
+        saved[name] = [row for row in saved[name] if row["enabled"] and row["key"] and not sensitive_name(row["key"])]
+    return {**item_summary(item), "definition": saved}
+
+
+@api("GET", "POST", guest=("GET",))
 def collections(request):
     if request.method == "GET":
+        summaries = [collection_summary(row) for row in Collection.objects.order_by("name", "id")]
+        if is_guest(request):
+            summaries = [{**row, "description": "", "variables": {}} for row in summaries]
         return JsonResponse({
-            "collections": [collection_summary(row) for row in Collection.objects.order_by("name", "id")],
+            "collections": summaries,
             "items": [item_summary(item) for item in Item.objects.order_by("position", "name", "id")],
         })
     payload = data(request)
@@ -135,12 +158,14 @@ def create_item(request):
     return JsonResponse(item_detail(item), status=201)
 
 
-@api("GET", "PATCH", "DELETE")
+@api("GET", "PATCH", "DELETE", guest=("GET",))
 def change_item(request, item_id):
     item = Item.objects.filter(pk=item_id).first()
     if not item:
         raise InputError("This item was removed from the collection.", 404)
     if request.method == "GET":
+        if is_guest(request) and item.kind == Item.Kind.REQUEST:
+            return JsonResponse(guest_request_detail(item))
         return JsonResponse(item_detail(item))
     payload = data(request)
     with transaction.atomic():
@@ -165,7 +190,7 @@ def change_item(request, item_id):
             item.definition = definition(payload["definition"])
         item.revision = uuid.uuid4()
         item.save()
-        return JsonResponse(item_detail(item))
+    return JsonResponse(item_detail(item))
 
 
 @api("POST")

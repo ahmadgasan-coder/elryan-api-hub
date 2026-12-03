@@ -8,11 +8,11 @@ from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.utils import timezone
 
-from .api import api, audit, consume_quota, data, digest
+from .api import api, audit, consume_quota, data, digest, is_guest
 from .collections import collection_or_error, identifier
 from .definitions import InputError, definition, text, variables
-from .models import AuditEvent, Confirmation, Target, User
-from .personal_environments import owned_environments
+from .models import AuditEvent, Confirmation, Item, Target, User
+from .personal_environments import available_environments, shared_destination, shared_environments
 from .runner import approved_targets, curl_command, environment_destination, prepare, send
 
 CONFIRMATION_SALT = "elryan-production-request-v1"
@@ -85,19 +85,27 @@ def change_target(request, target_id):
     return JsonResponse(target_summary(target))
 
 
+def request_destination(request_data, profile, values):
+    path = request_data["path"]
+    if profile.shared_base and path.startswith("/"):
+        path = f"{{{{{profile.shared_base}}}}}{path}"
+    target, path, base_path = environment_destination(path, {**values, **profile.variables})
+    request_data["path"] = path
+    return target, base_path
+
+
 def prepare_request(request, payload):
     request_data = definition(payload.get("definition"))
     values = collection_or_error(identifier(payload["collection"], "collection")).variables if payload.get("collection") else {}
     base_path = ""
     personal = "personal_environment" in payload
     if personal:
-        profile = owned_environments(request.user).filter(
+        profile = available_environments(request.user).filter(
             pk=identifier(payload["personal_environment"], "personal environment"),
         ).first()
         if not profile:
             raise InputError("This environment is unavailable. Choose another one.", 404)
-        target, path, base_path = environment_destination(request_data["path"], {**values, **profile.variables})
-        request_data["path"] = path
+        target, base_path = request_destination(request_data, profile, values)
         env = target.environment
     else:
         # Keep existing API clients working while the workspace uses personal environments.
@@ -114,6 +122,30 @@ def prepare_request(request, payload):
     if not target:
         raise InputError("Choose a service configured for the selected environment.")
     return prepare(target, request_data, values, base_path=base_path)
+
+
+def run_as_guest(request, payload):
+    consume_quota("guest-run-session", request.session.session_key, 12, 60)
+    if set(payload) != {"item", "revision", "personal_environment"}:
+        raise InputError("Guests can only run a saved request using a shared environment.")
+    item = Item.objects.filter(pk=identifier(payload["item"], "request"), kind=Item.Kind.REQUEST).first()
+    if not item:
+        raise InputError("This request is no longer available to Guests.", 404)
+    if str(item.revision) != payload["revision"]:
+        raise InputError("This request changed. Reload it before running.", 409)
+    request_data = definition(item.definition)
+    if request_data["method"] not in ("GET", "HEAD") or request_data["body"]["mode"] != "none" or not request_data["path"]:
+        raise InputError("Guests can only run saved GET and HEAD requests without a body.", 403)
+    profile = shared_environments().filter(pk=identifier(payload["personal_environment"], "environment")).first()
+    if not profile:
+        raise InputError("This environment is no longer shared.", 404)
+    destination = shared_destination(profile.shared_base, profile.variables)
+    target, base_path = request_destination(request_data, profile, {})
+    if target.environment != Target.Environment.STAGING or target.origin != destination.origin:
+        raise InputError("Guests can only send this request to the shared Staging URL.", 403)
+    prepared = prepare(target, request_data, {}, base_path=base_path, guest=True)
+    consume_quota("guest-run", "all", 60, 60)
+    return JsonResponse(send(prepared))
 
 
 @api("POST")
@@ -167,9 +199,11 @@ def consume_confirmation(request, token, fingerprint):
         raise InputError("This confirmation has expired or was already used.", 409)
 
 
-@api("POST")
+@api("POST", guest=("POST",))
 def run(request):
     payload = data(request)
+    if is_guest(request):
+        return run_as_guest(request, payload)
     consume_quota("run", request.user.pk, 30, 60)
     prepared = prepare_request(request, payload)
     if prepared.target.environment == "staging":

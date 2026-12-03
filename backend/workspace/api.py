@@ -23,7 +23,18 @@ def session_user(request):
     return user
 
 
-def api(*methods, access="member"):
+def is_guest(request):
+    return not request.user.is_authenticated and request.session.get("guest") is True
+
+
+def require_current_admin(user, message):
+    if not User.objects.select_for_update().filter(
+        pk=user.pk, role=User.Role.ADMIN, is_active=True, session_version=user.session_version,
+    ).exists():
+        raise InputError(message, 403)
+
+
+def api(*methods, access="member", guest=()):
     def decorator(view):
         @wraps(view)
         def handle(request, *args, **kwargs):
@@ -33,7 +44,10 @@ def api(*methods, access="member"):
                 return response
             user = session_user(request)
             if access != "public" and not user.is_authenticated:
-                return problem("Sign in to continue.", 401)
+                if not is_guest(request):
+                    return problem("Sign in to continue.", 401)
+                if access == "admin" or request.method not in guest:
+                    return problem("This action is unavailable to Guests.", 403)
             if access == "admin" and user.role != User.Role.ADMIN:
                 return problem("This action is available to Admins only.", 403)
             try:

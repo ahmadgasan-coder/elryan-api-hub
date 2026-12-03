@@ -66,6 +66,158 @@ class WorkspaceTests(TestCase):
         self.assertEqual(self.write("preferences", {"theme": "light"}, "patch", again).status_code, 200)
         self.assertEqual(again.get("/api/session/").json()["theme"], "light")
 
+    def test_guest_theme_is_saved_only_for_that_session(self):
+        guest = Client()
+        other = Client()
+        self.assertEqual(self.write("guest", {"theme": "invalid"}, client=guest).status_code, 400)
+        self.assertEqual(self.write("guest", {}, client=guest).status_code, 200)
+        self.assertEqual(guest.get("/api/session/").json()["theme"], "light")
+        self.assertEqual(self.write("guest", {"theme": "dark"}, client=other).status_code, 200)
+        self.assertEqual(other.get("/api/session/").json()["theme"], "dark")
+        self.assertEqual(self.write("preferences", {"theme": "light"}, "patch", other).status_code, 200)
+        self.assertEqual(self.write("preferences", {"theme": "dark"}, "patch", guest).json(), {"theme": "dark"})
+        self.assertEqual(guest.get("/api/session/").json()["theme"], "dark")
+        self.assertEqual(other.get("/api/session/").json()["theme"], "light")
+        self.sign_in(self.editor, guest)
+        session = guest.get("/api/session/").json()
+        self.assertFalse(session["guest"])
+        self.assertEqual(session["theme"], "light")
+
+    def test_guest_lists_all_collections_and_requests_with_only_shared_environments(self):
+        admin = self.sign_in(self.admin, Client())
+        editor = self.sign_in(self.editor, Client())
+        guest = Client(enforce_csrf_checks=True)
+        guest.get("/api/session/")
+        self.assertEqual(guest.get("/api/collections/").status_code, 401)
+        self.assertEqual(self.write("guest", {}, client=guest).status_code, 403)
+        entered = guest.post("/api/guest/", HTTP_X_CSRFTOKEN=guest.cookies["elryan_csrf"].value)
+        self.assertEqual(entered.status_code, 200)
+        self.assertTrue(guest.get("/api/session/").json()["guest"])
+        # The mutating requests below are authenticated as a Guest with a valid CSRF token.
+        guest.defaults["HTTP_X_CSRFTOKEN"] = guest.cookies["elryan_csrf"].value
+
+        folder = Item.objects.create(collection=self.collection, kind=Item.Kind.FOLDER, name="Catalog")
+        listing = Item.objects.create(
+            collection=self.collection, parent=folder, kind=Item.Kind.REQUEST,
+            name="List stock", definition=definition({
+                "path": "/stock", "body": {"mode": "none", "raw": "unused private draft"},
+                "headers": [{"key": "X-Test", "value": "unused value", "enabled": False}],
+            }),
+        )
+        change = Item.objects.create(
+            collection=self.collection, kind=Item.Kind.REQUEST,
+            name="Change stock", definition=definition({
+                "path": "https://name:placeholder@staging.example.test/stock?token=credential",
+                "method": "POST", "body": {"mode": "json", "raw": '{"password":"fixture"}'},
+                "params": [{"key": "apiKey", "value": "fixture"}, {"key": "page", "value": "1"}],
+                "notes": "Internal notes", "ticket": "ABC-123",
+            }),
+        )
+        self.collection.variables = {"internal": "hidden"}
+        self.collection.save()
+        empty = Collection.objects.create(name="Empty collection", description="Private notes", variables={"internal": "hidden"})
+        library = guest.get("/api/collections/").json()
+        self.assertEqual({row["id"] for row in library["collections"]}, {str(self.collection.pk), str(empty.pk)})
+        self.assertTrue(all(row["description"] == "" and row["variables"] == {} for row in library["collections"]))
+        self.assertEqual({item["id"] for item in library["items"]}, {str(folder.pk), str(listing.pk), str(change.pk)})
+        shown = guest.get(f"/api/items/{listing.pk}/")
+        self.assertEqual(shown.status_code, 200)
+        self.assertEqual(shown.json()["definition"]["body"]["raw"], "")
+        self.assertEqual(shown.json()["definition"]["headers"], [])
+        shown = guest.get(f"/api/items/{change.pk}/")
+        self.assertEqual(shown.status_code, 200)
+        public = shown.json()["definition"]
+        self.assertEqual(public["method"], "POST")
+        self.assertEqual(public["path"], "https://staging.example.test/stock")
+        self.assertEqual(public["body"], {"mode": "json", "raw": "", "fields": []})
+        self.assertEqual(public["params"], [{"key": "page", "value": "1", "enabled": True}])
+        self.assertEqual(public["notes"], "")
+        self.assertEqual(public["ticket"], "")
+        self.assertEqual(self.write(f"items/{listing.pk}", {}, "patch", guest).status_code, 403)
+
+        fields = {"name": "Staging", "variables": {"host": self.staging.origin}}
+        self.assertEqual(self.write("personal-environments", {**fields, "shared": True}, client=editor).status_code, 403)
+        shared = self.write("personal-environments", {**fields, "shared": True}, client=admin).json()
+        self.assertEqual(shared["shared_base"], "host")
+        own = self.write("personal-environments", {**fields, "name": "Editor private"}, client=editor).json()
+        self.assertEqual(self.write("personal-environments", {
+            "name": "Production", "variables": {"host": self.production.origin}, "shared": True,
+        }, client=admin).status_code, 400)
+        self.assertEqual({row["id"] for row in editor.get("/api/personal-environments/").json()["environments"]},
+                         {own["id"], shared["id"]})
+        self.assertEqual([row["id"] for row in guest.get("/api/personal-environments/").json()["environments"]], [shared["id"]])
+        self.assertEqual(self.write(f"personal-environments/{shared['id']}", fields, "patch", editor).status_code, 404)
+        updated = self.write(f"personal-environments/{shared['id']}", {
+            **fields, "variables": {"host": self.staging.origin, "baseUrl": "https://new.example.test"}, "shared": True,
+        }, "patch", admin)
+        self.assertEqual(updated.json()["shared_base"], "host")
+        for path in ["items", "collections", "import", "personal-environments", "personal-environments/import", "run/curl"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.write(path, {}, client=guest).status_code, 403)
+        self.assertEqual(self.write(f"personal-environments/{shared['id']}", {
+            **fields, "shared": False,
+        }, "patch", admin).status_code, 200)
+        self.assertEqual(guest.get("/api/personal-environments/").json()["environments"], [])
+        self.assertEqual(self.write("logout", {}, client=guest).status_code, 200)
+        self.assertEqual(guest.get("/api/collections/").status_code, 401)
+
+    def test_guest_runner_uses_the_saved_revision_and_shared_staging_url(self):
+        item = Item.objects.create(
+            collection=self.collection, kind=Item.Kind.REQUEST, name="List stock",
+            definition=definition({"path": "/stock/{{locale}}"}),
+        )
+        blocked = Item.objects.create(
+            collection=self.collection, kind=Item.Kind.REQUEST, name="Change stock",
+            definition=definition({"method": "POST", "path": "/stock"}),
+        )
+        sensitive_query = Item.objects.create(
+            collection=self.collection, kind=Item.Kind.REQUEST, name="Stock with credentials",
+            definition=definition({"path": "/stock?{{queryKey}}=fixture"}),
+        )
+        profile = PersonalEnvironment.objects.create(
+            owner=self.admin, name="Staging", shared_base="host",
+            variables={"host": f"{self.staging.origin}/v1", "locale": "ar", "queryKey": "apiKey"},
+        )
+        guest = Client()
+        self.assertEqual(self.write("guest", {}, client=guest).status_code, 200)
+        payload = {"item": str(item.pk), "revision": str(item.revision), "personal_environment": str(profile.pk)}
+        with (
+            patch("workspace.environments.send", return_value={"status": 200}) as send,
+            patch("workspace.runner.service_credentials") as credentials,
+        ):
+            self.assertEqual(self.write("run", {**payload, "definition": {"path": "/other"}}, client=guest).status_code, 400)
+            self.assertEqual(self.write("run", {**payload, "revision": "stale"}, client=guest).status_code, 409)
+            for request_item in (blocked, sensitive_query):
+                with self.subTest(item=request_item.name):
+                    self.assertEqual(self.write("run", {
+                        **payload, "item": str(request_item.pk), "revision": str(request_item.revision),
+                    }, client=guest).status_code, 403)
+            send.assert_not_called()
+            self.assertEqual(self.write("run", payload, client=guest).status_code, 200)
+            prepared = send.call_args.args[0]
+            self.assertEqual(prepared.url, f"{self.staging.origin}/v1/stock/ar")
+            self.assertEqual(prepared.networks, ())
+            self.assertEqual(prepared.credentials, {})
+            credentials.assert_not_called()
+            send.reset_mock()
+
+            profile.variables["host"] = self.production.origin
+            profile.save(update_fields=["variables"])
+            self.assertEqual(self.write("run", payload, client=guest).status_code, 400)
+            profile.shared_base = ""
+            profile.save(update_fields=["shared_base"])
+            self.assertEqual(self.write("run", payload, client=guest).status_code, 404)
+            send.assert_not_called()
+
+        editor = self.sign_in(self.editor, Client())
+        changed = self.write(f"items/{item.pk}", {
+            "revision": str(item.revision), "definition": {"path": "/other"},
+        }, "patch", editor)
+        self.assertEqual(changed.status_code, 200)
+        shown = guest.get(f"/api/items/{item.pk}/")
+        self.assertEqual(shown.status_code, 200)
+        self.assertEqual(shown.json()["definition"]["path"], "/other")
+
     def test_editor_cannot_manage_users_or_production(self):
         self.sign_in(self.editor)
         targets = self.client.get("/api/targets/").json()

@@ -401,7 +401,11 @@ function RequestPane({ item, draft, collection, collectionVariables = noVariable
                 placeholder={body.mode === 'json' ? '{\n  "name": "Example"\n}' : 'Enter the raw request body'}
                 onChange={event => update({ body: { ...body, raw: event.target.value } })} />}
           </div>}
-          {tab === 'details' && (guest ? <p className="field-intro">Ticket references and notes are available to signed-in team members.</p>
+          {tab === 'details' && (guest ? <div className="request-details">
+            <label><span><GitBranch size={16} /> Ticket ID</span>
+              <input readOnly value={draft.ticket} placeholder="No ticket ID" /></label>
+            <p className="field-intro">Notes are available to signed-in team members.</p>
+          </div>
             : <div className="request-details">
               <label><span><GitBranch size={16} /> Ticket reference</span><input value={draft.ticket} maxLength={400}
                 placeholder="e.g. API-248 or a ticket URL" onChange={event => update({ ticket: event.target.value })} /></label>

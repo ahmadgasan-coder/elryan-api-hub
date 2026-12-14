@@ -104,13 +104,14 @@ class WorkspaceTests(TestCase):
                 "headers": [{"key": "X-Test", "value": "unused value", "enabled": False}],
             }),
         )
+        reference = "https://internal.example.test/browse/abc-123?view=private (ABC-123, EL-3181)"
         change = Item.objects.create(
             collection=self.collection, kind=Item.Kind.REQUEST,
             name="Change stock", definition=definition({
                 "path": "https://name:placeholder@staging.example.test/stock?token=credential",
                 "method": "POST", "body": {"mode": "json", "raw": '{"password":"fixture"}'},
                 "params": [{"key": "apiKey", "value": "fixture"}, {"key": "page", "value": "1"}],
-                "notes": "Internal notes", "ticket": "ABC-123",
+                "notes": "Internal notes", "ticket": reference,
             }),
         )
         self.collection.variables = {"internal": "hidden"}
@@ -120,26 +121,31 @@ class WorkspaceTests(TestCase):
         self.assertEqual({row["id"] for row in library["collections"]}, {str(self.collection.pk), str(empty.pk)})
         self.assertTrue(all(row["description"] == "" and row["variables"] == {} for row in library["collections"]))
         self.assertEqual({item["id"] for item in library["items"]}, {str(folder.pk), str(listing.pk), str(change.pk)})
-        self.assertTrue(all("ticket" not in item for item in library["items"]))
+        self.assertEqual({item["id"]: item["ticket"] for item in library["items"] if "ticket" in item},
+                         {str(change.pk): "ABC-123, EL-3181"})
         for member in (admin, editor):
             items = member.get("/api/collections/").json()["items"]
             self.assertEqual({item["id"]: item["ticket"] for item in items if "ticket" in item},
-                             {str(change.pk): "ABC-123"})
+                             {str(change.pk): reference})
         shown = guest.get(f"/api/items/{listing.pk}/")
         self.assertEqual(shown.status_code, 200)
         self.assertEqual(shown.json()["definition"]["body"]["raw"], "")
         self.assertEqual(shown.json()["definition"]["headers"], [])
         shown = guest.get(f"/api/items/{change.pk}/")
         self.assertEqual(shown.status_code, 200)
-        self.assertNotIn("ticket", shown.json())
+        self.assertNotIn("internal.example.test", shown.content.decode())
         public = shown.json()["definition"]
         self.assertEqual(public["method"], "POST")
         self.assertEqual(public["path"], "https://staging.example.test/stock")
         self.assertEqual(public["body"], {"mode": "json", "raw": "", "fields": []})
         self.assertEqual(public["params"], [{"key": "page", "value": "1", "enabled": True}])
         self.assertEqual(public["notes"], "")
-        self.assertEqual(public["ticket"], "")
-        self.assertEqual(self.write(f"items/{listing.pk}", {}, "patch", guest).status_code, 403)
+        self.assertEqual(public["ticket"], "ABC-123, EL-3181")
+        self.assertEqual(self.write(f"items/{change.pk}", {
+            "revision": str(change.revision), "definition": {"ticket": "EL-9999"},
+        }, "patch", guest).status_code, 403)
+        change.refresh_from_db()
+        self.assertEqual(change.definition["ticket"], reference)
 
         fields = {"name": "Staging", "variables": {"host": self.staging.origin}}
         self.assertEqual(self.write("personal-environments", {**fields, "shared": True}, client=editor).status_code, 403)

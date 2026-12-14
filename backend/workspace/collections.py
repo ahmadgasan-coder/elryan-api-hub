@@ -1,3 +1,4 @@
+import re
 import uuid
 from urllib.parse import parse_qsl
 
@@ -26,19 +27,30 @@ def collection_summary(collection):
     }
 
 
-def item_summary(item, *, include_ticket=False):
+def guest_ticket_ids(reference):
+    # A reference can contain an internal URL or free text. Expose only the IDs.
+    if re.fullmatch(r"[0-9]+", reference):
+        return reference
+    ids = re.findall(r"\b[A-Za-z][A-Za-z0-9_]*-[0-9]+\b", reference)
+    return ", ".join(dict.fromkeys(value.upper() for value in ids))
+
+
+def item_summary(item, *, guest):
     summary = {
         "id": item.pk, "collection": item.collection_id, "parent": item.parent_id, "kind": item.kind,
         "name": item.name, "method": item.definition.get("method", ""), "revision": item.revision,
         "updated_at": item.updated_at, "position": item.position,
     }
-    if include_ticket and item.definition.get("ticket"):
-        summary["ticket"] = item.definition["ticket"]
+    ticket = item.definition.get("ticket", "")
+    if guest:
+        ticket = guest_ticket_ids(ticket)
+    if ticket:
+        summary["ticket"] = ticket
     return summary
 
 
 def item_detail(item):
-    return {**item_summary(item), "definition": item.definition}
+    return {**item_summary(item, guest=False), "definition": item.definition}
 
 
 def collection_or_error(collection_id, *, locked=False):
@@ -50,6 +62,7 @@ def collection_or_error(collection_id, *, locked=False):
 
 
 def guest_request_detail(item):
+    summary = item_summary(item, guest=True)
     saved = definition(item.definition)
     path, _, query = saved["path"].partition("#")[0].partition("?")
     scheme = URL_SCHEME.match(path)
@@ -62,10 +75,10 @@ def guest_request_detail(item):
     saved["path"] = path
     saved["body"] = {"mode": saved["body"]["mode"], "raw": "", "fields": []}
     saved["notes"] = ""
-    saved["ticket"] = ""
+    saved["ticket"] = summary.get("ticket", "")
     for name in ("headers", "params"):
         saved[name] = [row for row in saved[name] if row["enabled"] and row["key"] and not sensitive_name(row["key"])]
-    return {**item_summary(item), "definition": saved}
+    return {**summary, "definition": saved}
 
 
 @api("GET", "POST", guest=("GET",))
@@ -77,7 +90,7 @@ def collections(request):
             summaries = [{**row, "description": "", "variables": {}} for row in summaries]
         return JsonResponse({
             "collections": summaries,
-            "items": [item_summary(item, include_ticket=not guest)
+            "items": [item_summary(item, guest=guest)
                       for item in Item.objects.order_by("position", "name", "id")],
         })
     payload = data(request)

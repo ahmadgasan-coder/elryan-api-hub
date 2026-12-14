@@ -2,7 +2,7 @@
 
 An internal Postman-style workspace. The team shares collections and requests, and Editors can create or import private environments. Run a request against any public HTTPS host or copy it as cURL. Only Admins can manage users or use configured Production destinations when enabled.
 
-**Find endpoints by ticket number:** Sign in, enter a ticket ID such as `EL-3181` or its URL in **Details → Ticket reference**, and save each related request. Press **Ctrl+K** (Mac: **⌘K**) and type `EL-3181` to list matching requests across all collections and folders. Search for `3181` to find that number across projects. You can open each result without losing the list. Press **Esc** in the search box to clear it.
+**Find endpoint by ticket ID:** Sign in, enter a ticket ID such as `EL-3181` or its URL in **Details → Ticket reference**, and save each related request. Press **Ctrl+K** (Mac: **⌘K**) and type `EL-3181` to list matching requests across all collections and folders. Search for `3181` to find that number across projects. You can open each result without losing the list. Press **Esc** in the search box to clear it. Guests can search only IDs in public request or collection names.
 
 **Guest access:** Visitors can select **Enter as a guest** without an account. All collections, folders, and saved requests are visible by default. Guests can run saved `GET` and `HEAD` requests without a body against a shared public Staging URL, without server-managed credentials. Request bodies, notes, ticket references, and collection variables are available only to signed-in team members. Admins can share Staging environments from **My environments**. Editors can use them alongside their private environments.
 

@@ -32,17 +32,20 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, re
     return index
   }, [library.items])
   const search = query.trim().toLowerCase()
-  const ticketSearch = !readOnly && /^[a-z][a-z0-9_]*-\d+$/.test(search)
-  const numberSearch = !readOnly && /^\d+$/.test(search)
+  const ticketSearch = /^[a-z][a-z0-9_]*-\d+$/.test(search)
+  const numberSearch = /^\d+$/.test(search)
   const collectionNames = new Map(library.collections.map(row => [row.id, row.name]))
   const searchResults = search ? library.items.filter(item => {
     if (item.kind !== 'request') return false
+    const label = `${item.name} ${item.method} ${collectionNames.get(item.collection)}`.toLowerCase()
     if (ticketSearch || numberSearch) {
-      const ids = item.ticket?.toLowerCase().match(/\b[a-z][a-z0-9_]*-\d+\b/g)
+      // Guests can only search IDs in public names, never private ticket references.
+      const reference = readOnly ? label : item.ticket?.toLowerCase()
+      const ids = reference?.match(/\b[a-z][a-z0-9_]*-\d+\b/g)
       if (ticketSearch) return ids?.includes(search)
-      if (item.ticket === search || ids?.some(id => id.endsWith(`-${search}`))) return true
+      if (reference === search || ids?.some(id => id.endsWith(`-${search}`))) return true
     }
-    return `${item.name} ${item.method} ${collectionNames.get(item.collection)}`.toLowerCase().includes(search)
+    return label.includes(search)
   }) : []
 
   function action(next: TreeAction) {
@@ -112,8 +115,8 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, re
     onKeyDown={event => { if (event.key === 'Escape') setMenu(null) }}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null) }}>
     <div className="search"><Search size={16} /><input ref={searchRef}
-      aria-label={readOnly ? 'Search requests' : 'Search requests by name, method, collection or ticket number'}
-      placeholder={readOnly ? 'Find a request…' : 'Find endpoints by ticket number'} value={query}
+      aria-label="Search requests by name, method, collection or ticket ID"
+      placeholder="Find endpoint by ticket ID" value={query}
       onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setQuery('') }} />
       {query ? <button className="icon-button" aria-label="Clear search" onClick={() => { setQuery(''); searchRef.current?.focus() }}>
         <X size={15} /></button> : <kbd>⌘ K</kbd>}

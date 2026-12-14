@@ -299,18 +299,20 @@ test('Guests can browse every request and run a saved GET in a shared Staging en
   const adminRequest = page.request
   const headers = { 'X-CSRFToken': (await page.context().cookies()).find(cookie => cookie.name === 'elryan_csrf')!.value }
   const ticket = `EL-${Date.now()}`
-  const name = `Guest catalog ${ticket}`
+  const name = `Guest catalog ${Date.now()}`
   const collectionResponse = await adminRequest.post('/api/collections/', { headers, data: { name } })
   expect(collectionResponse.ok()).toBeTruthy()
   const { id: collection } = await collectionResponse.json()
   const visitor = await browser.newContext()
   try {
     const created = await adminRequest.post('/api/items/', {
-      headers, data: { collection, kind: 'request', name: 'Public product list', definition: { path: '/api/products', ticket: `PRIVATE-${ticket.slice(3)}` } },
+      headers, data: { collection, kind: 'request', name: 'Public product list',
+        definition: { path: '/api/products', ticket: `https://tickets.example/browse/${ticket}`, notes: 'Private note' } },
     })
     expect(created.ok()).toBeTruthy()
     const post = await adminRequest.post('/api/items/', {
-      headers, data: { collection, kind: 'request', name: 'Create a test product', definition: { method: 'POST', path: '/api/products' } },
+      headers, data: { collection, kind: 'request', name: 'Create a test product',
+        definition: { method: 'POST', path: '/api/products', ticket } },
     })
     expect(post.ok()).toBeTruthy()
     await page.reload()
@@ -344,18 +346,20 @@ test('Guests can browse every request and run a saved GET in a shared Staging en
     await expect(guestTheme).toHaveAttribute('aria-pressed', 'true')
     await expect(guest.getByRole('button', { name: 'New collection', exact: true })).toHaveCount(0)
     const search = guestSidebar.getByPlaceholder('Find endpoint by ticket ID')
-    await search.fill(`PRIVATE-${ticket.slice(3)}`)
-    await expect(guestSidebar.getByText('No matching requests.')).toBeVisible()
-    await search.fill(ticket)
+    await search.fill(ticket.toLowerCase())
     await expect(guestSidebar.getByText('2 RESULTS')).toBeVisible()
-    await search.press('Escape')
-    await guestSidebar.getByRole('button', { name, exact: true }).click()
     await guestSidebar.getByRole('button', { name: 'POST Create a test product' }).click()
     await expect(guest.getByRole('heading', { name: 'Create a test product' })).toBeVisible()
     await expect(guest.getByLabel('Request path')).toHaveValue('/api/products')
     await expect(guest.getByRole('button', { name: 'Send request' })).toHaveCount(0)
     await guestSidebar.getByRole('button', { name: 'GET Public product list' }).click()
     await expect(guest.getByLabel('Request path')).not.toBeEditable()
+    await guest.getByRole('button', { name: 'Details', exact: true }).click()
+    const ticketField = guest.getByLabel('Ticket ID', { exact: true })
+    await expect(ticketField).toHaveValue(ticket)
+    await expect(ticketField).not.toBeEditable()
+    await expect(guest.getByText('Private note')).toHaveCount(0)
+    await expect(guest.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
     const environment = guest.getByLabel('Request environment')
     await expect(environment.getByRole('option', { name: 'Browser staging', exact: true })).toHaveCount(0)
     await environment.selectOption({ label: name })

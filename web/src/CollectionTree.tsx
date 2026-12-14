@@ -39,8 +39,7 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, re
     if (item.kind !== 'request') return false
     const label = `${item.name} ${item.method} ${collectionNames.get(item.collection)}`.toLowerCase()
     if (ticketSearch || numberSearch) {
-      // Guests can only search IDs in public names, never private ticket references.
-      const reference = readOnly ? label : item.ticket?.toLowerCase()
+      const reference = item.ticket?.toLowerCase()
       const ids = reference?.match(/\b[a-z][a-z0-9_]*-\d+\b/g)
       if (ticketSearch) return ids?.includes(search)
       if (reference === search || ids?.some(id => id.endsWith(`-${search}`))) return true

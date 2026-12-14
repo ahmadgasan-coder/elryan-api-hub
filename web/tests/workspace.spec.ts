@@ -48,6 +48,58 @@ test('runs the seeded Staging GET and POST through the real server', async ({ pa
   expect(pageErrors).toEqual([])
 })
 
+test('ticket search finds exact references across collections and nested folders', async ({ page }) => {
+  await signIn(page)
+  const headers = { 'X-CSRFToken': (await page.context().cookies()).find(cookie => cookie.name === 'elryan_csrf')!.value }
+  const collections: { id: string; name: string }[] = []
+  const ticket = `EL-${Date.now()}`
+  try {
+    for (const name of ['Orders', 'Warehouse']) {
+      const response = await page.request.post('/api/collections/', { headers, data: { name } })
+      expect(response.ok()).toBeTruthy()
+      collections.push(await response.json())
+    }
+    const [orders, warehouse] = collections
+    const folder = await page.request.post('/api/items/', {
+      headers, data: { collection: warehouse.id, kind: 'folder', name: 'Inventory' },
+    })
+    expect(folder.ok()).toBeTruthy()
+    const { id: parent } = await folder.json()
+    for (const item of [
+      { collection: orders.id, name: 'Read order', definition: { ticket } },
+      { collection: warehouse.id, parent, name: 'Reserve stock', definition: { method: 'POST', ticket: `https://tickets.example/browse/${ticket}` } },
+      { collection: orders.id, name: 'Unrelated order', definition: { ticket: `${ticket}0` } },
+    ]) {
+      const response = await page.request.post('/api/items/', { headers, data: { kind: 'request', ...item } })
+      expect(response.ok()).toBeTruthy()
+    }
+    await page.reload()
+    const sidebar = page.getByRole('region', { name: 'Collections' })
+    const search = sidebar.getByPlaceholder('Find endpoint by ticket ID')
+    await search.fill(ticket.slice(3))
+    await expect(sidebar.getByText('2 RESULTS')).toBeVisible()
+    await search.fill(` ${ticket.toLowerCase()} `)
+    await expect(sidebar.getByText('2 RESULTS')).toBeVisible()
+    await expect(sidebar.getByRole('button', { name: 'GET Read order Orders' })).toBeVisible()
+    await sidebar.getByRole('button', { name: 'POST Reserve stock Warehouse' }).click()
+    await expect(page.getByRole('heading', { name: 'Reserve stock' })).toBeVisible()
+    await page.getByRole('button', { name: 'Details', exact: true }).click()
+    await page.getByLabel('Ticket reference').fill('')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(sidebar.getByText('1 RESULT', { exact: true })).toBeVisible()
+    await sidebar.getByRole('button', { name: 'GET Read order Orders' }).click()
+    await expect(page.getByRole('heading', { name: 'Read order' })).toBeVisible()
+    await sidebar.getByRole('button', { name: 'Clear search' }).click()
+    await expect(search).toHaveValue('')
+    await search.fill('reserve stock')
+    await expect(sidebar.getByRole('button', { name: 'POST Reserve stock Warehouse' })).toBeVisible()
+  } finally {
+    for (const { id, name } of collections) {
+      await page.request.delete(`/api/collections/${id}/`, { headers, data: { confirm: name } })
+    }
+  }
+})
+
 test('an Admin can invite and delete an Editor who imports and organizes requests', async ({ page, browser }) => {
   await signIn(page)
   await expect(page.getByRole('button', { name: 'Service settings', exact: true })).toHaveCount(0)
@@ -246,14 +298,15 @@ test('Guests can browse every request and run a saved GET in a shared Staging en
   await signIn(page)
   const adminRequest = page.request
   const headers = { 'X-CSRFToken': (await page.context().cookies()).find(cookie => cookie.name === 'elryan_csrf')!.value }
-  const name = `Guest catalog ${Date.now()}`
+  const ticket = `EL-${Date.now()}`
+  const name = `Guest catalog ${ticket}`
   const collectionResponse = await adminRequest.post('/api/collections/', { headers, data: { name } })
   expect(collectionResponse.ok()).toBeTruthy()
   const { id: collection } = await collectionResponse.json()
   const visitor = await browser.newContext()
   try {
     const created = await adminRequest.post('/api/items/', {
-      headers, data: { collection, kind: 'request', name: 'Public product list', definition: { path: '/api/products' } },
+      headers, data: { collection, kind: 'request', name: 'Public product list', definition: { path: '/api/products', ticket: `PRIVATE-${ticket.slice(3)}` } },
     })
     expect(created.ok()).toBeTruthy()
     const post = await adminRequest.post('/api/items/', {
@@ -290,6 +343,12 @@ test('Guests can browse every request and run a saved GET in a shared Staging en
     await expect(guestSidebar).toBeVisible()
     await expect(guestTheme).toHaveAttribute('aria-pressed', 'true')
     await expect(guest.getByRole('button', { name: 'New collection', exact: true })).toHaveCount(0)
+    const search = guestSidebar.getByPlaceholder('Find endpoint by ticket ID')
+    await search.fill(`PRIVATE-${ticket.slice(3)}`)
+    await expect(guestSidebar.getByText('No matching requests.')).toBeVisible()
+    await search.fill(ticket)
+    await expect(guestSidebar.getByText('2 RESULTS')).toBeVisible()
+    await search.press('Escape')
     await guestSidebar.getByRole('button', { name, exact: true }).click()
     await guestSidebar.getByRole('button', { name: 'POST Create a test product' }).click()
     await expect(guest.getByRole('heading', { name: 'Create a test product' })).toBeVisible()

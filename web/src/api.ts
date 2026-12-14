@@ -40,6 +40,7 @@ export interface Item {
   kind: 'folder' | 'request'
   name: string
   method: Method | ''
+  ticket?: string
   revision: string
   position: number
   updated_at: string

@@ -120,12 +120,18 @@ class WorkspaceTests(TestCase):
         self.assertEqual({row["id"] for row in library["collections"]}, {str(self.collection.pk), str(empty.pk)})
         self.assertTrue(all(row["description"] == "" and row["variables"] == {} for row in library["collections"]))
         self.assertEqual({item["id"] for item in library["items"]}, {str(folder.pk), str(listing.pk), str(change.pk)})
+        self.assertTrue(all("ticket" not in item for item in library["items"]))
+        for member in (admin, editor):
+            items = member.get("/api/collections/").json()["items"]
+            self.assertEqual({item["id"]: item["ticket"] for item in items if "ticket" in item},
+                             {str(change.pk): "ABC-123"})
         shown = guest.get(f"/api/items/{listing.pk}/")
         self.assertEqual(shown.status_code, 200)
         self.assertEqual(shown.json()["definition"]["body"]["raw"], "")
         self.assertEqual(shown.json()["definition"]["headers"], [])
         shown = guest.get(f"/api/items/{change.pk}/")
         self.assertEqual(shown.status_code, 200)
+        self.assertNotIn("ticket", shown.json())
         public = shown.json()["definition"]
         self.assertEqual(public["method"], "POST")
         self.assertEqual(public["path"], "https://staging.example.test/stock")

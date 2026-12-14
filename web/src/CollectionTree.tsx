@@ -1,4 +1,4 @@
-import { Boxes, ChevronDown, ChevronRight, Ellipsis, FilePlus2, Folder, FolderOpen, FolderPlus, Layers3, Search, Upload } from 'lucide-react'
+import { Boxes, ChevronDown, ChevronRight, Ellipsis, FilePlus2, Folder, FolderOpen, FolderPlus, Layers3, Search, Upload, X } from 'lucide-react'
 import { useMemo, useState, type DragEvent, type RefObject } from 'react'
 
 import type { Collection, Item, Library } from './api'
@@ -32,9 +32,18 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, re
     return index
   }, [library.items])
   const search = query.trim().toLowerCase()
+  const ticketSearch = !readOnly && /^[a-z][a-z0-9_]*-\d+$/.test(search)
+  const numberSearch = !readOnly && /^\d+$/.test(search)
   const collectionNames = new Map(library.collections.map(row => [row.id, row.name]))
-  const searchResults = search ? library.items.filter(item => item.kind === 'request' &&
-    `${item.name} ${item.method} ${collectionNames.get(item.collection)}`.toLowerCase().includes(search)) : []
+  const searchResults = search ? library.items.filter(item => {
+    if (item.kind !== 'request') return false
+    if (ticketSearch || numberSearch) {
+      const ids = item.ticket?.toLowerCase().match(/\b[a-z][a-z0-9_]*-\d+\b/g)
+      if (ticketSearch) return ids?.includes(search)
+      if (item.ticket === search || ids?.some(id => id.endsWith(`-${search}`))) return true
+    }
+    return `${item.name} ${item.method} ${collectionNames.get(item.collection)}`.toLowerCase().includes(search)
+  }) : []
 
   function action(next: TreeAction) {
     setMenu(null)
@@ -102,14 +111,21 @@ export function CollectionTree({ library, selected, open, setOpen, searchRef, re
   return <section className="collection-panel" aria-label="Collections"
     onKeyDown={event => { if (event.key === 'Escape') setMenu(null) }}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null) }}>
-    <label className="search"><Search size={16} /><input ref={searchRef} aria-label="Search requests" placeholder="Find a request…" value={query}
-      onChange={event => setQuery(event.target.value)} /><kbd>⌘ K</kbd></label>
-    <div className="sidebar-caption"><span>COLLECTIONS</span>{!readOnly && <div>
+    <div className="search"><Search size={16} /><input ref={searchRef}
+      aria-label={readOnly ? 'Search requests' : 'Search requests by name, method, collection or ticket number'}
+      placeholder={readOnly ? 'Find a request…' : 'Find endpoints by ticket number'} value={query}
+      onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setQuery('') }} />
+      {query ? <button className="icon-button" aria-label="Clear search" onClick={() => { setQuery(''); searchRef.current?.focus() }}>
+        <X size={15} /></button> : <kbd>⌘ K</kbd>}
+    </div>
+    <div className="sidebar-caption"><span aria-live="polite">{search
+      ? `${searchResults.length} RESULT${searchResults.length === 1 ? '' : 'S'}` : 'COLLECTIONS'}</span>{!readOnly && <div>
       <button className="icon-button" aria-label="Import Postman collection" title="Import Postman collection" onClick={onImport}><Upload size={16} /></button>
       <button className="icon-button" aria-label="New collection" title="New collection" onClick={() => onAction({ type: 'collection' })}><FolderPlus size={17} /></button>
     </div>}</div>
     {search ? <ul className="tree-root">{searchResults.length ? searchResults.map(item =>
-      <li key={item.id}><button className="tree-button search-result" onClick={() => { onSelect(item.id); setQuery('') }}>
+      <li key={item.id}><button className="tree-button search-result" aria-current={selected === item.id ? 'page' : undefined}
+        onClick={() => { onSelect(item.id); if (!ticketSearch && !numberSearch) setQuery('') }}>
         <MethodBadge method={item.method} /><span>{item.name}<small>{collectionNames.get(item.collection)}</small></span></button></li>
     ) : <li className="tree-empty">No matching requests.</li>}</ul> : <ul className="tree-root">
       {library.collections.map(collection => {

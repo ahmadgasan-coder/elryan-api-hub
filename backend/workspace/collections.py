@@ -26,12 +26,15 @@ def collection_summary(collection):
     }
 
 
-def item_summary(item):
-    return {
+def item_summary(item, *, include_ticket=False):
+    summary = {
         "id": item.pk, "collection": item.collection_id, "parent": item.parent_id, "kind": item.kind,
         "name": item.name, "method": item.definition.get("method", ""), "revision": item.revision,
         "updated_at": item.updated_at, "position": item.position,
     }
+    if include_ticket and item.definition.get("ticket"):
+        summary["ticket"] = item.definition["ticket"]
+    return summary
 
 
 def item_detail(item):
@@ -69,11 +72,13 @@ def guest_request_detail(item):
 def collections(request):
     if request.method == "GET":
         summaries = [collection_summary(row) for row in Collection.objects.order_by("name", "id")]
-        if is_guest(request):
+        guest = is_guest(request)
+        if guest:
             summaries = [{**row, "description": "", "variables": {}} for row in summaries]
         return JsonResponse({
             "collections": summaries,
-            "items": [item_summary(item) for item in Item.objects.order_by("position", "name", "id")],
+            "items": [item_summary(item, include_ticket=not guest)
+                      for item in Item.objects.order_by("position", "name", "id")],
         })
     payload = data(request)
     collection = Collection.objects.create(

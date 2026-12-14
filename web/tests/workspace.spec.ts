@@ -48,6 +48,58 @@ test('runs the seeded Staging GET and POST through the real server', async ({ pa
   expect(pageErrors).toEqual([])
 })
 
+test('ticket search finds exact references across collections and nested folders', async ({ page }) => {
+  await signIn(page)
+  const headers = { 'X-CSRFToken': (await page.context().cookies()).find(cookie => cookie.name === 'elryan_csrf')!.value }
+  const collections: { id: string; name: string }[] = []
+  const ticket = `EL-${Date.now()}`
+  try {
+    for (const name of ['Orders', 'Warehouse']) {
+      const response = await page.request.post('/api/collections/', { headers, data: { name } })
+      expect(response.ok()).toBeTruthy()
+      collections.push(await response.json())
+    }
+    const [orders, warehouse] = collections
+    const folder = await page.request.post('/api/items/', {
+      headers, data: { collection: warehouse.id, kind: 'folder', name: 'Inventory' },
+    })
+    expect(folder.ok()).toBeTruthy()
+    const { id: parent } = await folder.json()
+    for (const item of [
+      { collection: orders.id, name: 'Read order', definition: { ticket } },
+      { collection: warehouse.id, parent, name: 'Reserve stock', definition: { method: 'POST', ticket: `https://tickets.example/browse/${ticket}` } },
+      { collection: orders.id, name: 'Unrelated order', definition: { ticket: `${ticket}0` } },
+    ]) {
+      const response = await page.request.post('/api/items/', { headers, data: { kind: 'request', ...item } })
+      expect(response.ok()).toBeTruthy()
+    }
+    await page.reload()
+    const sidebar = page.getByRole('region', { name: 'Collections' })
+    const search = sidebar.getByPlaceholder('Find endpoints by ticket number')
+    await search.fill(ticket.slice(3))
+    await expect(sidebar.getByText('2 RESULTS')).toBeVisible()
+    await search.fill(` ${ticket.toLowerCase()} `)
+    await expect(sidebar.getByText('2 RESULTS')).toBeVisible()
+    await expect(sidebar.getByRole('button', { name: 'GET Read order Orders' })).toBeVisible()
+    await sidebar.getByRole('button', { name: 'POST Reserve stock Warehouse' }).click()
+    await expect(page.getByRole('heading', { name: 'Reserve stock' })).toBeVisible()
+    await page.getByRole('button', { name: 'Details', exact: true }).click()
+    await page.getByLabel('Ticket reference').fill('')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(sidebar.getByText('1 RESULT', { exact: true })).toBeVisible()
+    await sidebar.getByRole('button', { name: 'GET Read order Orders' }).click()
+    await expect(page.getByRole('heading', { name: 'Read order' })).toBeVisible()
+    await sidebar.getByRole('button', { name: 'Clear search' }).click()
+    await expect(search).toHaveValue('')
+    await search.fill('reserve stock')
+    await expect(sidebar.getByRole('button', { name: 'POST Reserve stock Warehouse' })).toBeVisible()
+  } finally {
+    for (const { id, name } of collections) {
+      await page.request.delete(`/api/collections/${id}/`, { headers, data: { confirm: name } })
+    }
+  }
+})
+
 test('an Admin can invite and delete an Editor who imports and organizes requests', async ({ page, browser }) => {
   await signIn(page)
   await expect(page.getByRole('button', { name: 'Service settings', exact: true })).toHaveCount(0)
